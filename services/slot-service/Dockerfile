@@ -10,6 +10,7 @@ COPY static/ static/
 COPY data/ data/
 COPY --chmod=755 <<"EOF" /app/entrypoint.sh
 #!/bin/sh
+export PYTHONPATH=/app/src
 exec python -m uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8002}
 EOF
 
