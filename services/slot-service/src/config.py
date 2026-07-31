@@ -66,7 +66,7 @@ def load_config():
 		rabbitmq_password=_get_env("RABBITMQ_PASSWORD", "parking_password"),
 		rabbitmq_exchange=os.getenv("RABBITMQ_EXCHANGE", "events"),
 		rabbitmq_consume_key=os.getenv(
-			"RABBITMQ_CONSUME_KEY", "vehicle.detected.slot.v1"
+			"RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"
 		),
 		rabbitmq_publish_key=os.getenv("RABBITMQ_PUBLISH_KEY", "slot.updated.v1"),
 		rabbitmq_retry_max=_get_int("RABBITMQ_RETRY_MAX", "5", minimum=0),
