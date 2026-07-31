@@ -19,7 +19,7 @@ services:
       NODE_ENV: development
       PYTHONUNBUFFERED: "1"
       WATCHFILES_FORCE_POLLING: "true"
-      CAMERA_SOURCE: /app/videos/sample.mp4
+      CAMERA_SOURCE: ${CAMERA_SOURCE:-/app/videos/sample.mp4}
       CAMERA_LOOP: "true"
     volumes:
       - ./services/detection-service/src:/app
