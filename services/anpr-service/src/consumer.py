@@ -70,10 +70,12 @@ class Consumer:
 
 	def close(self):
 		self._should_stop = True
-		if self.channel:
+		if self.channel and self.channel.is_open:
 			self.channel.close()
-		if self.connection:
+		if self.connection and self.connection.is_open:
 			self.connection.close()
+		self.channel = None
+		self.connection = None
 
 	def _validate(self, payload):
 		errors = sorted(self.validator.iter_errors(payload), key=lambda e: e.path)
