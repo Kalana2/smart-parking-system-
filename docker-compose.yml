@@ -121,11 +121,20 @@ services:
     environment:
       <<: *common-environment
       PORT: 8003
+      EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
+      EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/plate.detected.v1.json
+      DETECTION_SERVICE_URL: ${DETECTION_SERVICE_URL:-http://detection-service:8001}
+      CAMERA_ID: ${CAMERA_ID:-cam_overhead}
+      RABBITMQ_CONSUME_KEY: vehicle.detected.v1
+      RABBITMQ_PUBLISH_KEY: plate.detected.v1
       PYTHONUNBUFFERED: "1"
     ports:
       - "8003:8003"
     volumes:
+      - ./shared:/app/shared:ro
       - ./models:/app/models:ro
+    depends_on:
+      - detection-service
 
   dynamic-slot-service:
     <<: *app-common
