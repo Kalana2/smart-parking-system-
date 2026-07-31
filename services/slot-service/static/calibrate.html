@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parking Slot Calibration</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #1a1a2e; color: #e0e0e0; padding: 20px;
+  }
+  .container { max-width: 1400px; margin: 0 auto; }
+  h1 { margin-bottom: 16px; font-size: 24px; }
+  .toolbar {
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+    margin-bottom: 16px; padding: 12px 16px;
+    background: #16213e; border-radius: 8px;
+  }
+  .toolbar label { font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .toolbar input { 
+    background: #0f3460; border: 1px solid #1a4a7a; color: #e0e0e0;
+    padding: 6px 10px; border-radius: 4px; font-size: 14px; width: 100px;
+  }
+  .toolbar input:focus { outline: none; border-color: #4a9eff; }
+  .btn {
+    background: #0f3460; color: #e0e0e0; border: 1px solid #1a4a7a;
+    padding: 8px 18px; border-radius: 6px; cursor: pointer; font-size: 14px;
+  }
+  .btn:hover { background: #1a4a7a; }
+  .btn-primary { background: #2563eb; border-color: #3b82f6; }
+  .btn-primary:hover { background: #3b82f6; }
+  .btn-danger { background: #dc2626; border-color: #ef4444; }
+  .btn-danger:hover { background: #ef4444; }
+  .btn-success { background: #16a34a; border-color: #22c55e; }
+  .btn-success:hover { background: #22c55e; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .main-area { display: flex; gap: 20px; }
+  .canvas-wrapper {
+    flex: 1; position: relative; background: #000; border-radius: 8px;
+    overflow: hidden; min-height: 500px;
+  }
+  #slotCanvas {
+    width: 100%; height: auto; display: block; cursor: crosshair;
+  }
+  .info-overlay {
+    position: absolute; bottom: 8px; left: 8px;
+    background: rgba(0,0,0,0.7); padding: 6px 12px; border-radius: 4px;
+    font-size: 13px; color: #ccc;
+  }
+  .sidebar {
+    width: 340px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px;
+  }
+  .panel {
+    background: #16213e; border-radius: 8px; padding: 14px;
+  }
+  .panel h3 { font-size: 15px; margin-bottom: 10px; color: #93c5fd; }
+  .slot-list { list-style: none; max-height: 300px; overflow-y: auto; }
+  .slot-list li {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 8px; border-radius: 4px; margin-bottom: 4px;
+    background: #0f3460; font-size: 13px;
+  }
+  .slot-list li .slot-color {
+    width: 14px; height: 14px; border-radius: 3px; display: inline-block;
+    margin-right: 8px; flex-shrink: 0;
+  }
+  .slot-list li .slot-name { flex: 1; }
+  .slot-list li .slot-actions { display: flex; gap: 4px; }
+  .slot-list li .slot-actions button {
+    background: none; border: none; color: #94a3b8; cursor: pointer;
+    font-size: 14px; padding: 2px 6px; border-radius: 3px;
+  }
+  .slot-list li .slot-actions button:hover { background: #1a4a7a; color: #fff; }
+  .status-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .status-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 8px; border-radius: 4px; background: #0f3460; font-size: 13px;
+  }
+  .status-badge {
+    padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600;
+  }
+  .status-badge.free { background: #166534; color: #86efac; }
+  .status-badge.occupied { background: #7c2d12; color: #fca5a5; }
+  .empty-msg { color: #64748b; font-size: 13px; text-align: center; padding: 20px; }
+  .toast {
+    position: fixed; top: 20px; right: 20px; padding: 12px 20px;
+    border-radius: 8px; font-size: 14px; z-index: 100;
+    transform: translateX(400px); transition: transform 0.3s ease;
+  }
+  .toast.show { transform: translateX(0); }
+  .toast.success { background: #166534; color: #86efac; border: 1px solid #22c55e; }
+  .toast.error { background: #7c2d12; color: #fca5a5; border: 1px solid #ef4444; }
+  @media (max-width: 900px) {
+    .main-area { flex-direction: column; }
+    .sidebar { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Parking Slot Calibration</h1>
+
+  <div class="toolbar">
+    <label>Slot ID: <input type="text" id="slotIdInput" value="S1" placeholder="e.g. S1"></label>
+    <label>Label: <input type="text" id="slotLabelInput" placeholder="e.g. Row A-1"></label>
+    <button class="btn btn-primary" id="addSlotBtn">Add Slot</button>
+    <button class="btn btn-success" id="saveBtn">Save All</button>
+    <button class="btn" id="refreshBgBtn">Refresh Background</button>
+    <button class="btn btn-danger" id="clearAllBtn">Clear All</button>
+    <span style="margin-left: auto; font-size: 13px; color: #94a3b8;" id="statusText">Ready</span>
+  </div>
+
+  <div class="main-area">
+    <div class="canvas-wrapper">
+      <canvas id="slotCanvas"></canvas>
+      <div class="info-overlay">
+        <span id="canvasInfo">Click to add vertices · Double-click to close polygon</span>
+      </div>
+    </div>
+
+    <div class="sidebar">
+      <div class="panel">
+        <h3>Defined Slots</h3>
+        <ul class="slot-list" id="slotList"></ul>
+        <div class="empty-msg" id="emptySlotMsg">No slots defined yet. Draw a polygon on the canvas and click "Add Slot".</div>
+      </div>
+      <div class="panel">
+        <h3>Live Status</h3>
+        <div class="status-grid" id="statusGrid"></div>
+        <div class="empty-msg" id="emptyStatusMsg">No slots configured.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const COLORS = [
+  '#3b82f6', '#22c55e', '#eab308', '#ef4444', '#a855f7',
+  '#06b6d4', '#f97316', '#ec4899', '#14b8a6', '#8b5cf6',
+];
+
+const canvas = document.getElementById('slotCanvas');
+const ctx = canvas.getContext('2d');
+const slotIdInput = document.getElementById('slotIdInput');
+const slotLabelInput = document.getElementById('slotLabelInput');
+const slotList = document.getElementById('slotList');
+const emptySlotMsg = document.getElementById('emptySlotMsg');
+const statusGrid = document.getElementById('statusGrid');
+const emptyStatusMsg = document.getElementById('emptyStatusMsg');
+const statusText = document.getElementById('statusText');
+const canvasInfo = document.getElementById('canvasInfo');
+
+let slots = [];
+let currentPolygon = [];
+let isDrawing = false;
+let imageLoaded = false;
+let img = new Image();
+let statusPollInterval = null;
+
+async function fetchBackground() {
+  statusText.textContent = 'Loading background...';
+  try {
+    const resp = await fetch('/api/slots/calibrate/background');
+    if (!resp.ok) throw new Error('Failed to load background');
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    return new Promise((resolve, reject) => {
+      img.onload = () => { imageLoaded = true; resolve(); };
+      img.onerror = () => reject(new Error('Image load failed'));
+      img.src = url;
+    });
+  } catch (err) {
+    canvasInfo.textContent = 'Background unavailable - drawing on empty canvas';
+    canvas.width = 800; canvas.height = 600;
+    imageLoaded = false;
+  }
+}
+
+function resizeCanvas() {
+  if (imageLoaded) {
+    const wrapper = canvas.parentElement;
+    const maxW = wrapper.clientWidth;
+    const scale = Math.min(maxW / img.naturalWidth, 1);
+    canvas.width = img.naturalWidth * scale;
+    canvas.height = img.naturalHeight * scale;
+  } else {
+    canvas.width = canvas.parentElement.clientWidth || 800;
+    canvas.height = 600;
+  }
+  draw();
+}
+
+function getCanvasCoords(e) {
+  const rect = canvas.getBoundingClientRect();
+  return [e.clientX - rect.left, e.clientY - rect.top];
+}
+
+function scaleToImage(x, y) {
+  if (!imageLoaded) return [x, y];
+  const sx = img.naturalWidth / canvas.width;
+  const sy = img.naturalHeight / canvas.height;
+  return [x * sx, y * sy];
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (imageLoaded) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const color = COLORS[i % COLORS.length];
+    drawPolygon(slot.polygon, color, true);
+    if (slot.polygon.length > 0) {
+      const cx = slot.polygon.reduce((s, p) => s + p[0], 0) / slot.polygon.length;
+      const cy = slot.polygon.reduce((s, p) => s + p[1], 0) / slot.polygon.length;
+      ctx.fillStyle = '#fff';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(slot.slot_id, cx + 4, cy + 4);
+    }
+  }
+
+  if (currentPolygon.length > 0) {
+    drawPolygon(currentPolygon, '#fbbf24', false);
+    for (const p of currentPolygon) {
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+    }
+  }
+}
+
+function drawPolygon(poly, color, closed) {
+  if (poly.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(poly[0][0], poly[0][1]);
+  for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+  if (closed && poly.length > 2) ctx.closePath();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  if (closed && poly.length > 2) {
+    ctx.fillStyle = color.replace(')', ', 0.15)').replace('rgb', 'rgba');
+    ctx.fill();
+  }
+}
+
+function pointInPolygon(px, py, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi)
+      inside = !inside;
+  }
+  return inside;
+}
+
+function distance(p1, p2) {
+  return Math.sqrt((p1[0] - p2[0]) ** 2 + (p1[1] - p2[1]) ** 2);
+}
+
+canvas.addEventListener('click', (e) => {
+  const coords = getCanvasCoords(e);
+  const imgCoords = scaleToImage(coords[0], coords[1]);
+
+  if (isDrawing) {
+    if (distance(currentPolygon[currentPolygon.length - 1], imgCoords) < 5) return;
+    currentPolygon.push(imgCoords);
+    draw();
+  } else {
+    for (const slot of slots) {
+      if (pointInPolygon(coords[0], coords[1], slot.polygon)) {
+        canvasInfo.textContent = `Selected: ${slot.slot_id} (${slot.label || 'no label'})`;
+        draw();
+        return;
+      }
+    }
+    canvasInfo.textContent = 'Click to add vertices · Double-click to close polygon';
+  }
+});
+
+canvas.addEventListener('dblclick', (e) => {
+  if (!isDrawing || currentPolygon.length < 3) return;
+  e.preventDefault();
+  finishPolygon();
+});
+
+function finishPolygon() {
+  isDrawing = false;
+  canvasInfo.textContent = 'Click to add vertices · Double-click to close polygon';
+  slotIdInput.focus();
+  draw();
+}
+
+document.getElementById('addSlotBtn').addEventListener('click', () => {
+  if (currentPolygon.length < 3) {
+    showToast('Draw a polygon first (click at least 3 points)', 'error');
+    return;
+  }
+  const slotId = slotIdInput.value.trim();
+  if (!slotId) { showToast('Enter a slot ID', 'error'); return; }
+  if (slots.some(s => s.slot_id === slotId)) {
+    showToast(`Slot "${slotId}" already exists`, 'error');
+    return;
+  }
+  slots.push({ slot_id: slotId, polygon: [...currentPolygon], label: slotLabelInput.value.trim() });
+  currentPolygon = [];
+  slotIdInput.value = nextSlotId(slotId);
+  slotLabelInput.value = '';
+  renderSlotList();
+  draw();
+  showToast(`Slot "${slotId}" added`, 'success');
+});
+
+function nextSlotId(current) {
+  const match = current.match(/^([A-Za-z]*)(\d+)$/);
+  if (match) return match[1] + (parseInt(match[2]) + 1);
+  return current + '_next';
+}
+
+document.getElementById('saveBtn').addEventListener('click', saveSlots);
+
+async function saveSlots() {
+  const saveBtn = document.getElementById('saveBtn');
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving...';
+  statusText.textContent = 'Saving...';
+
+  const data = {
+    camera_id: '',
+    image_width: imageLoaded ? img.naturalWidth : 0,
+    image_height: imageLoaded ? img.naturalHeight : 0,
+    slots: slots.map(s => ({
+      slot_id: s.slot_id,
+      polygon: s.polygon.map(p => [Math.round(p[0]), Math.round(p[1])]),
+      label: s.label || '',
+    })),
+  };
+
+  try {
+    const resp = await fetch('/api/slots/definitions', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!resp.ok) throw new Error('Save failed');
+    showToast('Slot definitions saved successfully', 'success');
+    statusText.textContent = 'Saved';
+    fetchStatus();
+  } catch (err) {
+    showToast(`Error: ${err.message}`, 'error');
+    statusText.textContent = 'Save failed';
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save All';
+  }
+}
+
+document.getElementById('refreshBgBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('refreshBgBtn');
+  btn.disabled = true;
+  btn.textContent = 'Loading...';
+  await fetchBackground();
+  resizeCanvas();
+  btn.disabled = false;
+  btn.textContent = 'Refresh Background';
+  showToast('Background refreshed', 'success');
+});
+
+document.getElementById('clearAllBtn').addEventListener('click', () => {
+  if (!confirm('Clear all defined slots?')) return;
+  slots = [];
+  currentPolygon = [];
+  isDrawing = false;
+  renderSlotList();
+  draw();
+  showToast('All slots cleared', 'success');
+});
+
+function renderSlotList() {
+  slotList.innerHTML = '';
+  emptySlotMsg.style.display = slots.length === 0 ? 'block' : 'none';
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i];
+    const color = COLORS[i % COLORS.length];
+    const li = document.createElement('li');
+    li.innerHTML = `
+      <span class="slot-color" style="background:${color}"></span>
+      <span class="slot-name">${slot.slot_id}${slot.label ? ' (' + slot.label + ')' : ''}</span>
+      <span style="font-size:11px;color:#64748b;margin-right:8px">${slot.polygon.length} pts</span>
+      <span class="slot-actions">
+        <button onclick="deleteSlot('${slot.slot_id}')" title="Delete">✕</button>
+      </span>
+    `;
+    li.addEventListener('click', () => {
+      canvasInfo.textContent = `Viewing: ${slot.slot_id} (${slot.polygon.length} vertices)`;
+    });
+    slotList.appendChild(li);
+  }
+}
+
+function deleteSlot(slotId) {
+  slots = slots.filter(s => s.slot_id !== slotId);
+  renderSlotList();
+  draw();
+  showToast(`Slot "${slotId}" deleted`, 'success');
+}
+
+async function fetchStatus() {
+  try {
+    const resp = await fetch('/api/slots/status');
+    if (!resp.ok) throw new Error('Failed to fetch status');
+    const data = await resp.json();
+    statusGrid.innerHTML = '';
+    emptyStatusMsg.style.display = data.slots.length === 0 ? 'block' : 'none';
+    for (const s of data.slots) {
+      const div = document.createElement('div');
+      div.className = 'status-item';
+      div.innerHTML = `
+        <span>${s.slot_id}</span>
+        <span class="status-badge ${s.status}">${s.status}</span>
+      `;
+      statusGrid.appendChild(div);
+    }
+  } catch (err) {
+    // silently ignore status fetch errors
+  }
+}
+
+function showToast(msg, type) {
+  const toast = document.getElementById('toast');
+  toast.textContent = msg;
+  toast.className = `toast ${type} show`;
+  clearTimeout(toast._hide);
+  toast._hide = setTimeout(() => toast.classList.remove('show'), 3000);
+}
+
+async function loadDefinitions() {
+  try {
+    const resp = await fetch('/api/slots/definitions');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.slots && data.slots.length > 0) {
+      slots = data.slots;
+      renderSlotList();
+      draw();
+    }
+  } catch (err) {
+    // no existing definitions
+  }
+}
+
+async function init() {
+  await fetchBackground();
+  resizeCanvas();
+  await loadDefinitions();
+  fetchStatus();
+  statusPollInterval = setInterval(fetchStatus, 5000);
+  canvasInfo.textContent = 'Click to add vertices · Double-click to close polygon';
+  statusText.textContent = 'Ready';
+
+  // keyboard shortcut: Enter to finish polygon
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && isDrawing && currentPolygon.length >= 3) {
+      finishPolygon();
+    }
+    if (e.key === 'Escape' && isDrawing) {
+      currentPolygon = [];
+      isDrawing = false;
+      draw();
+      canvasInfo.textContent = 'Polygon cancelled';
+    }
+  });
+}
+
+window.addEventListener('resize', resizeCanvas);
+init();
+</script>
+</body>
+</html>

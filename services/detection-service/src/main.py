@@ -192,6 +192,15 @@ def get_events():
 	return state.get_events()
 
 
+@app.get("/snapshot")
+def snapshot(response: Response):
+    frame = state.get_frame()
+    if frame is None:
+        response.status_code = 503
+        return {"error": "no frame available"}
+    return Response(content=frame, media_type="image/jpeg")
+
+
 @app.get("/stream")
 def stream():
 	boundary = "frame"

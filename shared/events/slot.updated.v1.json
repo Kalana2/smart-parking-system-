@@ -1,0 +1,38 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "slot.updated.v1",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["event_id", "timestamp", "camera_id", "slot_id", "status", "track_id", "iou_score"],
+	"properties": {
+		"event_id": {
+			"type": "string",
+			"format": "uuid"
+		},
+		"timestamp": {
+			"type": "string",
+			"format": "date-time"
+		},
+		"camera_id": {
+			"type": "string",
+			"minLength": 1
+		},
+		"slot_id": {
+			"type": "string",
+			"minLength": 1
+		},
+		"status": {
+			"type": "string",
+			"enum": ["occupied", "free"]
+		},
+		"track_id": {
+			"type": "integer",
+			"minimum": 0
+		},
+		"iou_score": {
+			"type": "number",
+			"minimum": 0,
+			"maximum": 1
+		}
+	}
+}
