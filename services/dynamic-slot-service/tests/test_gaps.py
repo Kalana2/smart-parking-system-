@@ -28,3 +28,7 @@ def test_classify_picks_the_largest_type_that_fits():
 	assert classify(249, 300) == "car"
 	assert classify(60, 80) == "motorcycle"
 	assert classify(59, 300) is None
+
+
+def test_a_vehicle_partly_inside_a_gap_cancels_it():
+	assert find_gaps([[0, 0, 100, 200], [300, 0, 400, 200], [150, 110, 250, 310]]) == []

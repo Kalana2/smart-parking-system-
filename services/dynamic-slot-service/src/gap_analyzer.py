@@ -18,6 +18,11 @@ def _rows(boxes):
 	return rows
 
 
+def _intersects(box, gap):
+	x, y, width, height = gap
+	return box[0] < x + width and box[2] > x and box[1] < y + height and box[3] > y
+
+
 def find_gaps(boxes):
 	"""Return [x, y, width, height] for each space between neighbours in a row."""
 	gaps = []
@@ -26,7 +31,9 @@ def find_gaps(boxes):
 		for box in sorted(row, key=lambda b: b[0]):
 			if left and box[0] > left[2]:
 				height = max(left[3] - left[1], box[3] - box[1])
-				gaps.append([left[2], min(left[1], box[1]), box[0] - left[2], height])
+				gap = [left[2], min(left[1], box[1]), box[0] - left[2], height]
+				if not any(_intersects(other, gap) for other in boxes):
+					gaps.append(gap)
 			if left is None or box[2] > left[2]:
 				left = box
 	return gaps
