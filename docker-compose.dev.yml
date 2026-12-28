@@ -27,6 +27,18 @@ services:
       - ./shared:/app/shared:ro
       - ./videos:/app/videos:ro
 
+  detection-service-2:
+    environment:
+      PYTHONUNBUFFERED: "1"
+      WATCHFILES_FORCE_POLLING: "true"
+      CAMERA_SOURCE: ${CAMERA_SOURCE_2:-/app/videos/sample.mp4}
+      CAMERA_LOOP: "true"
+    volumes:
+      - ./services/detection-service/src:/app
+      - ./models:/app/models:ro
+      - ./shared:/app/shared:ro
+      - ./videos:/app/videos:ro
+
   slot-service:
     environment:
       NODE_ENV: development
