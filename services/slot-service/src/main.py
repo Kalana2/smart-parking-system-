@@ -14,6 +14,7 @@ from background import map_bounds, pixels_per_metre, render_background
 from config import load_config
 from consumer import Consumer
 from mapping import CameraMap
+from outbox import Outbox
 from publisher import Publisher
 from slot_learner import SlotLearner
 from slot_manager import SlotManager
@@ -41,6 +42,13 @@ def _consumer_loop(state, consumer):
 		consumer.close()
 
 
+def _flush_loop(state, outbox, publisher):
+	"""Sends events the API queued (a deleted slot or camera), even while no camera frames arrive."""
+	while not state.stop_event.is_set():
+		outbox.flush(publisher.publish)
+		state.stop_event.wait(1.0)
+
+
 def create_app(config, publisher, start_consumer=True):
 	app = FastAPI(title="Slot Service", version="2.0")
 	state = AppState()
@@ -48,7 +56,8 @@ def create_app(config, publisher, start_consumer=True):
 		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px
 	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
-	app.state.manager, app.state.learner = manager, learner
+	outbox = Outbox()
+	app.state.manager, app.state.learner, app.state.outbox = manager, learner, outbox
 
 	@app.exception_handler(RequestValidationError)
 	async def bad_body(request, exc):
@@ -58,13 +67,6 @@ def create_app(config, publisher, start_consumer=True):
 	def invalid(exc):
 		return HTTPException(status_code=422, detail=str(exc))
 
-	def publish_all(events):
-		for event in events:
-			try:
-				publisher.publish(event)
-			except Exception as exc:
-				print(f"[api] publish failed: {exc}")
-
 	def lot():
 		current = manager.get_map()
 		return {**current, "bounds": map_bounds(current), "configured_cameras": list(config.camera_urls)}
@@ -72,8 +74,9 @@ def create_app(config, publisher, start_consumer=True):
 	@app.on_event("startup")
 	def on_startup():
 		if start_consumer:
-			consumer = Consumer(config, manager, publisher, learner)
+			consumer = Consumer(config, manager, publisher, learner, outbox)
 			threading.Thread(target=_consumer_loop, args=(state, consumer), daemon=True).start()
+			threading.Thread(target=_flush_loop, args=(state, outbox, publisher), daemon=True).start()
 
 	@app.on_event("shutdown")
 	def on_shutdown():
@@ -115,13 +118,13 @@ def create_app(config, publisher, start_consumer=True):
 
 	@app.delete("/api/map/cameras/{camera_id}")
 	def delete_camera(camera_id: str):
-		manager.delete_camera(camera_id)
+		outbox.add(manager.delete_camera(camera_id))
 		return {"status": "ok"}
 
 	@app.put("/api/map/slots")
 	def put_slots(data: dict):
 		try:
-			publish_all(manager.set_slots(data["slots"]))
+			outbox.add(manager.set_slots(data["slots"]))
 		except INPUT_ERRORS as exc:
 			raise invalid(exc)
 		return lot()
@@ -138,14 +141,12 @@ def create_app(config, publisher, start_consumer=True):
 
 	@app.post("/api/map/suggestions/{suggestion_id}/accept")
 	def accept(suggestion_id: str, data: dict):
-		current = manager.get_map()["slots"]
-		existing = {s["slot_id"]: Polygon(s["polygon"]) for s in current}
+		existing = {s["slot_id"]: Polygon(s["polygon"]) for s in manager.get_map()["slots"]}
 		found = next((s for s in learner.suggestions(existing, time.time()) if s["id"] == suggestion_id), None)
 		if found is None:
 			raise HTTPException(status_code=404, detail="suggestion no longer exists")
 		try:
-			new = {"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])}
-			manager.set_slots(current + [new])
+			outbox.add(manager.add_slot({"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])}))
 		except INPUT_ERRORS as exc:
 			raise invalid(exc)
 		return lot()

@@ -5,9 +5,11 @@ from datetime import datetime
 import pika
 from jsonschema import Draft202012Validator
 
+from outbox import Outbox
+
 
 class Consumer:
-	def __init__(self, config, slot_manager, publisher, learner):
+	def __init__(self, config, slot_manager, publisher, learner, outbox=None):
 		self.config = config
 		self.slot_manager = slot_manager
 		self.publisher = publisher
@@ -16,7 +18,7 @@ class Consumer:
 			config.rabbitmq_consume_key: self._load_schema(config.consume_schema_path),
 			config.rabbitmq_plate_key: self._load_schema(config.plate_schema_path),
 		}
-		self._unsent = []
+		self.outbox = outbox or Outbox()
 		self.connection = None
 		self.channel = None
 		self._should_stop = False
@@ -81,22 +83,18 @@ class Consumer:
 			return
 		now = datetime.fromisoformat(payload["timestamp"]).timestamp()
 		changes = self.slot_manager.process_vehicles(payload["vehicles"], camera_id, now)
-		self.learner.observe(self.slot_manager.outside_slots(camera_id), now)
-		for change in changes:
-			if change["status"] == "occupied":
-				self.learner.slot_used(change["slot_id"], now)
-		self._unsent.extend(changes)
+		self.outbox.add(changes)  # queued before anything else can fail
+		try:
+			self.learner.observe(self.slot_manager.outside_slots(camera_id), now)
+			for change in changes:
+				if change["status"] == "occupied":
+					self.learner.slot_used(change["slot_id"], now)
+		except Exception as exc:
+			print(f"[consumer] learner failed (slot events are unaffected): {exc}")
 		self.flush()
 
 	def flush(self):
-		"""Publish in order; whatever fails is retried with the next frame."""
-		while self._unsent:
-			try:
-				self.publisher.publish(self._unsent[0])
-			except Exception as exc:
-				print(f"[consumer] publish failed: {exc}")
-				return
-			self._unsent.pop(0)
+		self.outbox.flush(self.publisher.publish)
 
 	def run(self):
 		while not self._should_stop:

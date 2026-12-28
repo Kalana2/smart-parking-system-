@@ -105,3 +105,15 @@ def test_invalid_or_unmapped_messages_are_dropped(tmp_path):
 	other_camera["camera_id"] = "cam_unknown"
 	deliver(app.consumer, VEHICLE, json.dumps(other_camera).encode())
 	assert app.publisher.sent == []
+
+
+def test_a_learner_failure_does_not_lose_the_slot_event(tmp_path):
+	app = setup(tmp_path)
+
+	def broken(*args, **kwargs):
+		raise OSError(28, "No space left on device")
+
+	app.consumer.learner.observe = broken
+	app.consumer.learner.slot_used = broken
+	deliver(app.consumer, VEHICLE, vehicles_message(1, CAR))
+	assert [e["status"] for e in app.publisher.sent] == ["occupied"]

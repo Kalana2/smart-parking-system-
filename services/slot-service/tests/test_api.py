@@ -59,12 +59,24 @@ def test_bad_input_is_a_422_not_a_crash(api):
 	assert api.client.put("/api/map/cameras/cam", json=["x"]).status_code == 422
 
 
-def test_removing_an_occupied_slot_publishes_free(api):
+def test_removing_an_occupied_slot_queues_free_without_blocking_the_request(api):
 	api.client.put("/api/map/cameras/cam", json=CAM)
 	api.client.put("/api/map/slots", json={"slots": [SLOT]})
 	api.app.state.manager.process_vehicles([{"track_id": 4, "class": "car", "bbox": [45, 40, 55, 50]}], "cam")
+	api.app.state.outbox.add([])  # nothing yet
 	api.client.put("/api/map/slots", json={"slots": []})
+	assert api.publisher.sent == []  # the request did not publish; the background sender does
+	api.app.state.outbox.flush(api.publisher.publish)
 	assert [(e["slot_id"], e["status"], e["track_id"]) for e in api.publisher.sent] == [("A1", "free", 4)]
+
+
+def test_deleting_a_camera_queues_free_for_its_slots(api):
+	api.client.put("/api/map/cameras/cam", json=CAM)
+	api.client.put("/api/map/slots", json={"slots": [SLOT]})
+	api.app.state.manager.process_vehicles([{"track_id": 4, "class": "car", "bbox": [45, 40, 55, 50]}], "cam")
+	assert api.client.delete("/api/map/cameras/cam").status_code == 200
+	api.app.state.outbox.flush(api.publisher.publish)
+	assert [(e["slot_id"], e["status"]) for e in api.publisher.sent] == [("A1", "free")]
 
 
 def test_background_and_camera_snapshot_only_for_configured_cameras(api):

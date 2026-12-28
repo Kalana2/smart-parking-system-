@@ -278,3 +278,37 @@ def test_ids_and_labels_must_be_clean_text(tmp_path):
 	):
 		with pytest.raises(ValueError):
 			manager.set_slots([bad], now=1)
+
+
+def test_deleting_a_camera_frees_the_slots_it_held_and_forgets_it(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.note_plate("cam_a", 7, "ABC1234")
+	assert statuses(manager.delete_camera("cam_a", now=2)) == [("A1", "free", 7, "cam_a")]
+	assert manager.get_state("A1")["status"] == "free"
+	assert manager.delete_camera("cam_a", now=3) == []
+	assert [c["camera_id"] for c in manager.get_map()["cameras"]] == ["cam_b"]
+	assert manager.note_plate("cam_a", 7, "ABC1234") is None  # a camera that is gone keeps no plates
+
+
+def test_adding_slots_from_several_threads_loses_none(tmp_path):
+	manager = make_manager(tmp_path, slots=())
+	threads = [
+		threading.Thread(target=manager.add_slot, args=({"slot_id": f"L{i}", "polygon": [[i * 3, 0], [i * 3 + 2, 0], [i * 3 + 2, 2]]},))
+		for i in range(12)
+	]
+	for t in threads:
+		t.start()
+	for t in threads:
+		t.join(5)
+	assert sorted(s["slot_id"] for s in manager.get_map()["slots"]) == sorted(f"L{i}" for i in range(12))
+	with pytest.raises(ValueError):
+		manager.add_slot({"slot_id": "L0", "polygon": [[0, 0], [1, 0], [1, 1]]})
+
+
+def test_recalibrating_forgets_smoothed_positions(tmp_path):
+	manager = strict_manager(tmp_path, smooth_frames=5)
+	for second in range(4):
+		manager.process_vehicles([car(7, x=150, y=50)], "cam_a", now=second)  # between the slots
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=10)) == [("A1", "occupied", 7, "cam_a")]

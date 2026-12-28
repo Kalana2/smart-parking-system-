@@ -146,6 +146,13 @@ class SlotManager:
 				if state["status"] == "occupied" and state["camera_id"] == camera_id
 			]
 
+	def add_slot(self, raw, now=None):
+		"""Add one slot without losing a change made at the same moment by someone else."""
+		with self._lock:
+			if isinstance(raw, dict) and raw.get("slot_id") in self._slots:
+				raise ValueError(f"there is already a slot {raw['slot_id']}")
+			return self.set_slots(list(self._slots.values()) + [raw], now)
+
 	def set_slots(self, slots, now=None):
 		"""Replace all slots. Returns the `free` events for occupied slots that were removed."""
 		now = time.time() if now is None else now
