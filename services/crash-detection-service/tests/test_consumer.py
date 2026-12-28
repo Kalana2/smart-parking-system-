@@ -90,6 +90,8 @@ def test_defaults_and_bad_settings(monkeypatch):
 
 def test_a_retried_alert_keeps_the_same_event_id():
 	class Channel:
+		is_closed = False
+
 		def __init__(self):
 			self.ids, self.fail = [], True
 
