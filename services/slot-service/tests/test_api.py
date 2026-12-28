@@ -46,6 +46,7 @@ def test_calibrate_a_camera_and_draw_slots(api):
 	assert [c["camera_id"] for c in lot["cameras"]] == ["cam"]
 	assert lot["slots"][0]["label"] == "bay"
 	assert lot["bounds"] == [-2.0, -2.0, 12.0, 12.0]
+	assert lot["configured_cameras"] == ["cam"]
 
 
 def test_bad_input_is_a_422_not_a_crash(api):

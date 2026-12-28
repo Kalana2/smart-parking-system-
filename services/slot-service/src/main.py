@@ -58,7 +58,8 @@ def create_app(config, publisher, start_consumer=True):
 				print(f"[api] publish failed: {exc}")
 
 	def lot():
-		return {**manager.get_map(), "bounds": map_bounds(manager.get_map())}
+		current = manager.get_map()
+		return {**current, "bounds": map_bounds(current), "configured_cameras": list(config.camera_urls)}
 
 	@app.on_event("startup")
 	def on_startup():
