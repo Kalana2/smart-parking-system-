@@ -312,3 +312,44 @@ def test_recalibrating_forgets_smoothed_positions(tmp_path):
 		manager.process_vehicles([car(7, x=150, y=50)], "cam_a", now=second)  # between the slots
 	manager.set_camera("cam_a", **CAMERA_POINTS)
 	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=10)) == [("A1", "occupied", 7, "cam_a")]
+
+
+def three_cameras(tmp_path, **options):
+	manager = strict_manager(tmp_path, **options)
+	manager.set_camera("cam_c", **CAMERA_POINTS)  # a second camera that sees the same ground as cam_a
+	return manager
+
+
+def feed(manager, camera, frames, start):
+	"""Send one frame per second; `frames` is a list of vehicle lists. Returns all the changes."""
+	changes = []
+	for i, vehicles in enumerate(frames):
+		changes += manager.process_vehicles(vehicles, camera, now=start + i)
+	return changes
+
+
+def test_taking_over_a_silent_cameras_slot_needs_the_same_confirmation(tmp_path):
+	manager = three_cameras(tmp_path, confirm_frames=3)
+	feed(manager, "cam_a", [[car(7)]] * 3, start=0)
+	assert statuses(feed(manager, "cam_c", [[car(9)], [], [], []], start=20)) == []  # one frame, then gone
+	assert manager.get_state("A1")["track_id"] == 7  # still held by the silent camera, nothing freed
+	assert statuses(feed(manager, "cam_c", [[car(9)]] * 3, start=30)) == [("A1", "occupied", 9, "cam_c")]
+
+
+def test_a_slot_is_not_freed_while_another_live_camera_still_sees_the_car(tmp_path):
+	manager = three_cameras(tmp_path, confirm_frames=3)
+	feed(manager, "cam_a", [[car(7)]] * 3, start=0)
+	changes = []
+	for second in range(3, 9):
+		changes += manager.process_vehicles([], "cam_a", now=second)  # cam_a lost the car behind something
+		changes += manager.process_vehicles([car(5)], "cam_c", now=second + 0.5)
+	assert [c["status"] for c in changes] == ["occupied"]
+	assert (changes[0]["camera_id"], changes[0]["track_id"]) == ("cam_c", 5)
+
+
+def test_one_missed_detection_while_another_car_passes_is_not_a_change_of_occupant(tmp_path):
+	manager = strict_manager(tmp_path, confirm_frames=3)
+	feed(manager, "cam_a", [[car(7)]] * 3, start=0)
+	assert feed(manager, "cam_a", [[car(9)], [car(7)]], start=10) == []
+	assert feed(manager, "cam_a", [[car(9)], [car(9)]], start=20) == []
+	assert statuses(feed(manager, "cam_a", [[car(9)]], start=30)) == [("A1", "occupied", 9, "cam_a")]
