@@ -55,8 +55,10 @@ def _slot(raw):
 
 
 class SlotManager:
-	def __init__(self, map_path, camera_timeout_sec, confirm_frames=1, smooth_frames=1, max_m_per_px=None):
+	def __init__(self, map_path, camera_timeout_sec, confirm_frames=1, smooth_frames=1, max_m_per_px=None, state_path=None):
 		self._path = map_path
+		self._state_path = state_path  # which slots are occupied, so a restart can free the ones whose car left
+		self._unknown_cameras = set()
 		self._camera_timeout = camera_timeout_sec
 		self._confirm = confirm_frames  # consecutive frames that must agree before a slot changes
 		self._smooth = smooth_frames  # a vehicle's position is the median of this many recent frames
@@ -88,6 +90,34 @@ class SlotManager:
 			slot, shape = _slot(entry)
 			self._slots[slot["slot_id"]], self._shapes[slot["slot_id"]] = slot, shape
 			self._states[slot["slot_id"]] = _new_state()
+		self._load_state()
+
+	def _load_state(self):
+		if not self._state_path:
+			return
+		try:
+			with open(self._state_path, "r", encoding="utf-8") as handle:
+				saved = json.load(handle)
+			for slot_id, held in saved.items():
+				if slot_id in self._states:  # the holding camera is silent until its first frame, so it counts as stale
+					self._states[slot_id].update(status="occupied", track_id=int(held["track_id"]), camera_id=str(held["camera_id"]), updated=float(held["updated"]))
+		except FileNotFoundError:
+			pass
+		except (ValueError, KeyError, TypeError, AttributeError) as exc:
+			print(f"[slots] ignoring damaged {self._state_path}: {exc}")  # derived data: not worth stopping for
+
+	def _save_state(self):
+		"""Best effort: losing this only means a restart cannot free a slot whose car left meanwhile."""
+		if not self._state_path:
+			return
+		held = {i: {"track_id": s["track_id"], "camera_id": s["camera_id"], "updated": s["updated"]} for i, s in self._states.items() if s["status"] == "occupied"}
+		try:
+			directory = os.path.dirname(os.path.abspath(self._state_path))
+			with tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8", suffix=".tmp") as handle:
+				json.dump(held, handle)
+			os.replace(handle.name, self._state_path)
+		except OSError as exc:
+			print(f"[slots] could not save {self._state_path}: {exc}")
 
 	def _write(self, cameras, slots):
 		"""Check that the map is sane, then save it. Raises before anything has changed in memory."""
@@ -140,11 +170,14 @@ class SlotManager:
 			self._write(remaining, self._slots)
 			self._cameras = remaining
 			self._forget_camera(camera_id)
-			return [
+			freed = [
 				self._free(slot_id, state, now)
 				for slot_id, state in self._states.items()
 				if state["status"] == "occupied" and state["camera_id"] == camera_id
 			]
+			if freed:
+				self._save_state()
+			return freed
 
 	def add_slot(self, raw, now=None):
 		"""Add one slot without losing a change made at the same moment by someone else."""
@@ -172,6 +205,8 @@ class SlotManager:
 			self._slots = new_slots
 			self._shapes = {s["slot_id"]: shape for s, shape in parsed}
 			self._states = {slot_id: self._states.get(slot_id) or _new_state() for slot_id in self._slots}
+			if changes:
+				self._save_state()
 		return changes
 
 	# --- live state ----------------------------------------------------------
@@ -206,6 +241,9 @@ class SlotManager:
 		with self._lock:
 			camera = self._cameras.get(camera_id)
 			if camera is None:
+				if camera_id not in self._unknown_cameras:
+					self._unknown_cameras.add(camera_id)
+					print(f"[slots] frames from {camera_id}, which has no calibration: ignoring them (calibrate it on /map)")
 				return []
 			dots = []
 			for vehicle in vehicles:
@@ -266,6 +304,8 @@ class SlotManager:
 						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
 				else:
 					state["streaks"].pop(camera_id, None)
+			if changes:
+				self._save_state()
 			return changes
 
 	def _seen_by_another(self, shape, camera_id, now):

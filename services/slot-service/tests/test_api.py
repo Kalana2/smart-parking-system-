@@ -29,7 +29,7 @@ class Publisher:
 @pytest.fixture
 def api(tmp_path, monkeypatch):
 	config = SimpleNamespace(
-		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"),
+		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"), state_path=str(tmp_path / "state.json"),
 		camera_urls={"cam": "http://camera:8001"}, camera_timeout_sec=10,
 		park_min_sec=180, vacancy_sec=60, min_visits=3,
 		confirm_frames=1, smooth_frames=1, max_m_per_px=0.25,

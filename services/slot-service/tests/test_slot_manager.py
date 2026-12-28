@@ -353,3 +353,33 @@ def test_one_missed_detection_while_another_car_passes_is_not_a_change_of_occupa
 	assert feed(manager, "cam_a", [[car(9)], [car(7)]], start=10) == []
 	assert feed(manager, "cam_a", [[car(9)], [car(9)]], start=20) == []
 	assert statuses(feed(manager, "cam_a", [[car(9)]], start=30)) == [("A1", "occupied", 9, "cam_a")]
+
+
+def test_a_car_that_left_while_the_service_was_down_is_freed_after_a_restart(tmp_path):
+	options = {"camera_timeout_sec": 10, "state_path": str(tmp_path / "state.json")}
+	first = SlotManager(str(tmp_path / "map.json"), **options)
+	first.set_camera("cam_a", **CAMERA_POINTS)
+	first.set_slots([SLOT_A], now=0)
+	first.process_vehicles([car(7)], "cam_a", now=1)
+	again = SlotManager(str(tmp_path / "map.json"), **options)
+	assert again.get_state("A1")["status"] == "occupied"
+	assert statuses(again.process_vehicles([], "cam_a", now=100)) == [("A1", "free", 7, "cam_a")]
+
+
+def test_a_damaged_or_unwritable_state_file_never_blocks_slot_events(tmp_path):
+	(tmp_path / "state.json").write_text("{oops", encoding="utf-8")
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, state_path=str(tmp_path / "state.json"))
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	manager.set_slots([SLOT_A], now=0)
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=1)) == [("A1", "occupied", 7, "cam_a")]
+	broken = SlotManager(str(tmp_path / "map2.json"), camera_timeout_sec=10, state_path=str(tmp_path / "no" / "such" / "state.json"))
+	broken.set_camera("cam_a", **CAMERA_POINTS)
+	broken.set_slots([SLOT_A], now=0)
+	assert statuses(broken.process_vehicles([car(7)], "cam_a", now=1)) == [("A1", "occupied", 7, "cam_a")]
+
+
+def test_an_unknown_camera_is_reported_once(tmp_path, capsys):
+	manager = make_manager(tmp_path)
+	for second in range(3):
+		manager.process_vehicles([car(7)], "cam_zzz", now=second)
+	assert capsys.readouterr().out.count("cam_zzz") == 1

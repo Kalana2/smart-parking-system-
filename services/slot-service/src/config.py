@@ -66,6 +66,7 @@ class Config:
 	publish_schema_path: str
 	map_path: str
 	learner_path: str
+	state_path: str
 	camera_urls: dict
 	camera_timeout_sec: float
 	park_min_sec: float
@@ -94,6 +95,7 @@ def load_config():
 		publish_schema_path=_get_env("EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/slot.updated.v1.json"),
 		map_path=_get_env("MAP_PATH", "/app/data/map.json"),
 		learner_path=_get_env("LEARNER_PATH", "/app/data/learner.json"),
+		state_path=_get_env("STATE_PATH", "/app/data/state.json"),
 		camera_urls=parse_camera_urls(_get_env("CAMERA_URLS", "cam_01=http://detection-service:8001")),
 		camera_timeout_sec=_get_float("CAMERA_TIMEOUT_SEC", "10", minimum=1),
 		park_min_sec=_get_float("PARK_MIN_SEC", "180", minimum=1),

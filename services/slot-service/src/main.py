@@ -53,7 +53,8 @@ def create_app(config, publisher, start_consumer=True):
 	app = FastAPI(title="Slot Service", version="2.0")
 	state = AppState()
 	manager = SlotManager(
-		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px
+		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px,
+		config.state_path,
 	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
 	outbox = Outbox()
