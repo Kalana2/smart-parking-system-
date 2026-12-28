@@ -1,0 +1,4 @@
+{
+  "guard": {"protect": ["shared/events/*.json"]},
+  "secrets": {"ignore": ["services/*/tests/**"]}
+}
