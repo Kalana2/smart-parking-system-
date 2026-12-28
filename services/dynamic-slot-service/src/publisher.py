@@ -62,7 +62,7 @@ class Publisher:
 		attempt = 0
 		while True:
 			try:
-				if not self.connection or self.connection.is_closed:
+				if not self.channel or self.channel.is_closed or self.connection.is_closed:
 					self.connect()
 				self.channel.basic_publish(
 					exchange=self.config.rabbitmq_exchange,

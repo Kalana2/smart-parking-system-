@@ -79,3 +79,27 @@ def test_a_failed_publish_is_retried():
 	for second in range(8):
 		consumer._callback(None, None, None, message(second))
 	assert [e["status"] for e in publisher.sent] == ["free"]
+
+
+def test_a_closed_channel_is_reopened():
+	class Closed:
+		is_closed = True
+
+	class Open:
+		is_closed = False
+
+		def basic_publish(self, **kwargs):
+			pass
+
+	class Reconnecting(Publisher):
+		def connect(self):
+			self.connection, self.channel = Open(), Open()
+
+	config = Config()
+	config.rabbitmq_retry_max, config.rabbitmq_exchange, config.rabbitmq_publish_key = 0, "events", "key"
+	publisher = Reconnecting(config)
+	publisher.connection, publisher.channel = Open(), Closed()
+	publisher.publish({
+		"timestamp": "2026-01-01T00:00:00Z", "camera_id": "c", "slot_id": "s", "location": [0, 0, 1, 1],
+		"status": "free", "vehicle_fit": "car", "stable_since": "2026-01-01T00:00:00Z",
+	})
