@@ -26,10 +26,24 @@ detection service's clock.
 
 If an alert is lost because the broker is down, it is retried with the next frame, but it is kept in memory only.
 
+## Limits
+
+- **Frame rate:** the speed rules compare half-second windows and need about 1.5 s of history, so they work when frames
+  arrive every 0.05 to 0.25 s (4 to 20 per second). Far slower (one a second) the stop and turn rules stay silent;
+  far faster, `trajectory` still works but a stop from a steady speed can be missed. Overlap works at any rate.
+- **Looping demo video:** when a video loops, the tracker restarts its ids. Positions that jump faster than
+  `MAX_JUMP_PX_S` start a new history, but a loop can still give a stray alert; use real footage to judge the rules.
+- **Overlap needs IoU above `IOU_THRESHOLD`:** a small vehicle inside a large one's box can never reach it, and two
+  cars that stop touching edge to edge may only raise `velocity`. A vehicle whose id is renumbered at the moment of
+  impact is a new vehicle, so its overlap is missed.
+- **Jitter:** boxes on a parked car that wobble by more than about 4 px can raise `trajectory`/low. The detection
+  service's tracker smooths its boxes, so measure on real footage before changing `HEADING_CHANGE_DEG`.
+- Boxes the tracker only predicts (confidence 0, a car the detector lost) are ignored.
+
 ## Settings
 
 `MIN_MOVING_PX_S` (30), `SUDDEN_STOP_MIN_SPEED_PX_S` (100), `VELOCITY_DROP_RATIO` (0.7), `WINDOW_SEC` (0.5),
-`HEADING_CHANGE_DEG` (60), `IOU_THRESHOLD` (0.5), `COOLDOWN_SEC` (10), `STALE_SEC` (5), plus the usual `RABBITMQ_*` and
+`HEADING_CHANGE_DEG` (60), `IOU_THRESHOLD` (0.5), `COOLDOWN_SEC` (10), `STALE_SEC` (5), `MAX_JUMP_PX_S` (3000), plus the usual `RABBITMQ_*` and
 `EVENT_SCHEMA_*_PATH` variables.
 
 Endpoints: `/healthz`, `/readyz`, `/api/crashes/latest?limit=10`.
