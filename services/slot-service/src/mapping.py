@@ -54,7 +54,7 @@ class CameraMap:
 		w = image @ matrix[2, :2] + matrix[2, 2]
 		if not (w > 0).all() and not (w < 0).all():
 			raise ValueError("the points are inconsistent: some are on the wrong side of the horizon")
-		self._w_sign = 1.0 if w[0] > 0 else -1.0
+		self.w_sign = 1.0 if w[0] > 0 else -1.0
 
 		projected = [self.project(*p) for p in image]
 		self.error_m = max(math.dist(p, g) for p, g in zip(projected, ground))
@@ -64,7 +64,7 @@ class CameraMap:
 	def project(self, x, y):
 		"""Map position in metres, or None for a pixel that is not on the ground (beyond the horizon)."""
 		u, v, w = self.matrix @ np.array([x, y, 1.0])
-		if w * self._w_sign <= 1e-9:
+		if w * self.w_sign <= 1e-9:
 			return None
 		point = (float(u / w), float(v / w))
 		if abs(point[0]) > MAX_ABS_M or abs(point[1]) > MAX_ABS_M:

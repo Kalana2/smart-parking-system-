@@ -24,6 +24,8 @@ def _iso(epoch):
 
 def _slot(raw):
 	"""Validate one slot; return it in storage form with its shapely polygon."""
+	if not isinstance(raw, dict):
+		raise ValueError("each slot must be an object")
 	slot_id, label, points = raw.get("slot_id"), raw.get("label", ""), raw.get("polygon")
 	if not isinstance(slot_id, str) or not NAME.match(slot_id):
 		raise ValueError("slot_id must be 1-50 letters, digits, '_', '.' or '-'")
