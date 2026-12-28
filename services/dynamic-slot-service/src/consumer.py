@@ -17,6 +17,7 @@ class Consumer:
 		self.publisher = publisher
 		self.on_change = on_change
 		self._trackers = {}  # camera_id -> GapTracker
+		self._unsent = []
 		self.validator = self._load_schema(config.consume_schema_path)
 		self.connection = None
 		self.channel = None
@@ -90,18 +91,24 @@ class Consumer:
 		boxes = [v["bbox"] for v in payload["vehicles"] if v["class"] in VEHICLE_CLASSES]
 
 		for change in tracker.update(find_gaps(boxes), now):
-			event = {
+			self._unsent.append({
 				**change,
 				"event_id": "",
 				"timestamp": payload["timestamp"],
 				"camera_id": camera_id,
 				"stable_since": change["stable_since"].isoformat().replace("+00:00", "Z"),
-			}
+			})
+		self._flush()
+
+	def _flush(self):
+		"""Publish in order; whatever fails is retried with the next frame."""
+		while self._unsent:
 			try:
-				self.publisher.publish(event)
+				self.publisher.publish(self._unsent[0])
 			except Exception as exc:
 				print(f"[consumer] publish failed: {exc}")
-				continue
+				return
+			event = self._unsent.pop(0)
 			if self.on_change:
 				self.on_change(event)
 

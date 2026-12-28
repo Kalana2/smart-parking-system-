@@ -62,3 +62,20 @@ def test_people_do_not_make_a_parking_gap():
 	for second in range(7):
 		consumer._callback(None, None, None, message(second).replace(b'"car"', b'"person"'))
 	assert publisher.sent == []
+
+
+def test_a_failed_publish_is_retried():
+	class Flaky(FakePublisher):
+		failed = False
+
+		def publish(self, payload):
+			if not self.failed:
+				self.failed = True
+				raise RuntimeError("broker down")
+			super().publish(payload)
+
+	publisher = Flaky()
+	consumer = Consumer(Config(), publisher)
+	for second in range(8):
+		consumer._callback(None, None, None, message(second))
+	assert [e["status"] for e in publisher.sent] == ["free"]
