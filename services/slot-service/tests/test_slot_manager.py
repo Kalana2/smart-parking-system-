@@ -1,5 +1,6 @@
 import json
 import sys
+import threading
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -53,3 +54,11 @@ def test_changes_match_published_schema(tmp_path):
     for change in changes:
         validator.validate({**change, "event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818"})
     assert changes[1]["track_id"] == 7  # the free event names the vehicle that left
+
+
+def test_update_definitions_does_not_deadlock(tmp_path):
+    manager = make_manager(tmp_path)
+    worker = threading.Thread(target=manager.update_definitions, args=({"slots": [SLOT]},), daemon=True)
+    worker.start()
+    worker.join(timeout=2)
+    assert not worker.is_alive()

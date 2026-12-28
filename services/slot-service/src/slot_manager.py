@@ -103,7 +103,7 @@ class SlotManager:
 			)
 			self._rebuild_index()
 			self._save()
-			return self.get_definitions()
+		return self.get_definitions()
 
 	def get_states(self):
 		with self._lock:
