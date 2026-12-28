@@ -89,9 +89,9 @@ def test_background_and_camera_snapshot_only_for_configured_cameras(api):
 def test_suggestion_can_be_accepted_or_rejected(api):
 	learner = api.app.state.learner
 	t = 0
-	for _ in range(3):
+	for visit in range(3):
 		for t in range(t + 1000, t + 1300, 10):
-			learner.observe([(20, 30)], t)
+			learner.observe([(20, 30, f"cam:{visit}")], t)
 		learner.observe([], t + 100)
 		t += 100
 	[suggestion] = api.client.get("/api/map/suggestions").json()["suggestions"]

@@ -319,11 +319,11 @@ class SlotManager:
 		return None
 
 	def outside_slots(self, camera_id):
-		"""Map points of the latest frame's vehicles that are in no slot."""
+		"""(x, y, "camera:track") of the latest frame's vehicles that are in no slot."""
 		with self._lock:
 			dots = self._seen.get(camera_id, {}).get("vehicles", [])
 			return [
-				(d["x"], d["y"]) for d in dots
+				(d["x"], d["y"], f"{camera_id}:{d['track_id']}") for d in dots
 				if not any(shape.covers(Point(d["x"], d["y"])) for shape in self._shapes.values())
 			]
 

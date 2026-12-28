@@ -14,6 +14,7 @@ CLUSTER_RADIUS_M = 1.0
 SAVE_EVERY_SEC = 30
 UNUSED_SEC = 30 * 86400
 MAX_VISITS = 5000
+SAME_VISIT_SEC = 1800  # a stay starting near a visit this recent is the same parking seen again, not a new one
 
 
 def _rect(x, y, angle):
@@ -40,7 +41,7 @@ class SlotLearner:
 		self._vacancy = vacancy_sec
 		self._min_visits = min_visits
 		self._lock = threading.Lock()
-		self._stays = []  # cars currently stopped: {"x", "y", "start", "last", "counted"}
+		self._stays = []  # vehicles currently stopped: {"x", "y", "key", "start", "last", "counted"}
 		self._visits = []  # finished parking visits: {"x", "y", "t"}
 		self._rejected = []  # [x, y]
 		self._used = {}  # slot_id -> epoch it was last occupied
@@ -79,46 +80,60 @@ class SlotLearner:
 			self._save(now)
 
 	def observe(self, points, now):
-		"""`points` are map positions of vehicles that are in no slot, from one camera frame."""
+		"""`points` are (x, y, key) for vehicles in no slot, from one camera frame; `key` names the vehicle ("cam:track")."""
 		with self._lock:
-			# A stay ends once nothing has been near it for a while, whichever camera looked.
+			# A stay ends once its vehicle has not been seen for a while.
 			self._stays = [s for s in self._stays if now - s["last"] <= self._vacancy]
-			for x, y in points:
-				stay = next((s for s in self._stays if math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M), None)
+			for x, y, key in points:
+				# Only the same vehicle extends a stay, so cars passing the spot one after another never add up to a parked one.
+				stay = next((s for s in self._stays if s["key"] == key and math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M), None)
 				if stay is None:
-					self._stays.append({"x": x, "y": y, "start": now, "last": now, "counted": False})
+					self._stays.append({"x": x, "y": y, "key": key, "start": now, "last": now, "counted": False})
 					self._changed(now)
 					continue
 				stay["last"] = now
 				if not stay["counted"] and now - stay["start"] >= self._park_min:
 					stay["counted"] = True
-					self._visits.append({"x": stay["x"], "y": stay["y"], "t": now})
-					del self._visits[:-MAX_VISITS]
+					self._count_visit(stay, now)
 					self._changed(now, urgent=True)
 				else:
 					self._changed(now)
+
+	def _count_visit(self, stay, now):
+		for visit in self._visits:
+			if now - visit["t"] <= SAME_VISIT_SEC and math.dist((visit["x"], visit["y"]), (stay["x"], stay["y"])) <= CLUSTER_RADIUS_M:
+				visit["t"] = now  # the same parking, seen again after a gap or by another camera
+				return
+		self._visits.append({"x": stay["x"], "y": stay["y"], "t": now})
+		del self._visits[:-MAX_VISITS]
 
 	def visit_count(self):
 		with self._lock:
 			return len(self._visits)
 
+	def _clusters(self):
+		clusters = []  # each: {"x", "y", "n", "id", "members"}; the centre is the running mean
+		for visit in self._visits:
+			if any(math.dist(spot, (visit["x"], visit["y"])) <= CLUSTER_RADIUS_M for spot in self._rejected):
+				continue
+			near = next((c for c in clusters if math.dist((c["x"], c["y"]), (visit["x"], visit["y"])) <= CLUSTER_RADIUS_M), None)
+			if near is None:
+				clusters.append({
+					"x": visit["x"], "y": visit["y"], "n": 1, "members": [visit],
+					"id": f"s{round(visit['x'] * 10)}_{round(visit['y'] * 10)}",  # from the first visit, so it stays put
+				})
+			else:
+				near["x"] += (visit["x"] - near["x"]) / (near["n"] + 1)
+				near["y"] += (visit["y"] - near["y"]) / (near["n"] + 1)
+				near["n"] += 1
+				near["members"].append(visit)
+		return clusters
+
 	def suggestions(self, existing, now):
 		"""`existing` maps slot_id -> shapely polygon of the slots already on the map."""
 		with self._lock:
-			clusters = []  # each: {"x", "y", "id", "n"}, centre is the running mean
-			for visit in self._visits:
-				if any(math.dist(visit_xy, (visit["x"], visit["y"])) <= CLUSTER_RADIUS_M for visit_xy in self._rejected):
-					continue
-				near = next((c for c in clusters if math.dist((c["x"], c["y"]), (visit["x"], visit["y"])) <= CLUSTER_RADIUS_M), None)
-				if near is None:
-					clusters.append({"x": visit["x"], "y": visit["y"], "n": 1, "id": f"s{round(visit['x'] * 10)}_{round(visit['y'] * 10)}"})
-				else:
-					near["x"] += (visit["x"] - near["x"]) / (near["n"] + 1)
-					near["y"] += (visit["y"] - near["y"]) / (near["n"] + 1)
-					near["n"] += 1
-
 			result = []
-			for cluster in clusters:
+			for cluster in self._clusters():
 				if cluster["n"] < self._min_visits:
 					continue
 				nearest = min(existing.values(), key=lambda shape: shape.distance(Polygon(_rect(cluster["x"], cluster["y"], 0))), default=None)
@@ -130,15 +145,14 @@ class SlotLearner:
 			return result
 
 	def reject(self, suggestion_id):
-		"""Never suggest this spot again, and forget the visits that led to it."""
+		"""Never suggest this spot again, and forget every visit that led to it."""
 		with self._lock:
-			first = next(
-				(v for v in self._visits if f"s{round(v['x'] * 10)}_{round(v['y'] * 10)}" == suggestion_id), None
-			)
-			if first is None:
+			cluster = next((c for c in self._clusters() if c["id"] == suggestion_id), None)
+			if cluster is None:
 				return False
-			self._rejected.append([first["x"], first["y"]])
-			self._visits = [v for v in self._visits if math.dist((v["x"], v["y"]), (first["x"], first["y"])) > CLUSTER_RADIUS_M]
+			self._rejected.append([cluster["x"], cluster["y"]])
+			gone = {id(v) for v in cluster["members"]}
+			self._visits = [v for v in self._visits if id(v) not in gone]
 			self._changed(self._last_save, urgent=True)
 			return True
 
