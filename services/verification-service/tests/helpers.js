@@ -3,7 +3,8 @@ const { DuplicateError, NotFoundError } = require('../src/utils/errors');
 
 // The repository's behaviour, in memory: the same results and the same errors as the pg one.
 function fakeRepository(initial = []) {
-  const rows = new Map(initial.map((v) => [v.plate_number, { owner_name: null, vehicle_type: null, created_at: new Date(0), updated_at: new Date(0), ...v }]));
+  let nextId = 1;
+  const rows = new Map(initial.map((v) => [v.plate_number, { id: nextId++, owner_name: null, vehicle_type: null, created_at: new Date(0), updated_at: new Date(0), ...v }]));
   return {
     rows,
     calls: [],
@@ -15,7 +16,7 @@ function fakeRepository(initial = []) {
     },
     async create(v) {
       if (rows.has(v.plate_number)) throw new DuplicateError(`vehicle ${v.plate_number}`);
-      const row = { ...v, created_at: new Date(), updated_at: new Date() };
+      const row = { id: nextId++, ...v, created_at: new Date(), updated_at: new Date() };
       rows.set(v.plate_number, row);
       return row;
     },
@@ -25,7 +26,10 @@ function fakeRepository(initial = []) {
       return row;
     },
     async remove(plate) {
-      if (!rows.delete(plate)) throw new NotFoundError(`vehicle ${plate}`);
+      const row = rows.get(plate);
+      if (!row) throw new NotFoundError(`vehicle ${plate}`);
+      rows.delete(plate);
+      return row.id;
     },
   };
 }

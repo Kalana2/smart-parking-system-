@@ -26,6 +26,8 @@ test('bad bodies are refused with the reasons', () => {
   fails(() => parseVehicle({ plate_number: 'ABC1234', owner_name: '' }));
   fails(() => parseVehicle({ plate_number: 'ABC1234', owner_name: 'bad\u0000name' }));
   fails(() => parseVehicle({ plate_number: 'ABC1234', owner_name: 42 }));
+  fails(() => parseVehicle({ plate_number: 'ABC1234', owner_name: 'John\u202Eevil' })); // text-direction override
+  fails(() => parseVehicle({ plate_number: 'ABC1234', owner_name: 'John\u0085Silva' })); // a C1 control character
   fails(() => parseVehicle({ plate_number: 'ABC1234', colour: 'red' }));
   fails(() => parseVehicle({ plate_number: 'ABC1234', __proto__: { x: 1 }, constructor: 1 }));
   try { parseVehicle({ plate_number: 'ABC1234', vehicle_type: 'tank', colour: 'red' }); } catch (e) { assert.equal(e.details.length, 2); }

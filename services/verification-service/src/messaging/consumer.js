@@ -4,7 +4,15 @@ const { PermanentError } = require('../utils/errors');
 
 // One plate.detected message: 'dropped' if it is not a valid event, otherwise whatever the verifier decided.
 // Throws when the database or broker failed, so the message is tried again.
+const MAX_MESSAGE_BYTES = 64 * 1024; // a plate event is a few hundred bytes
+const MAX_CAMERA_ID = 50; // the width of the database column
+
 async function processDelivery({ content, validate, verifier, log }) {
+  // Size first: decoding a huge or invalid-UTF-8 message costs memory, and republishing it could exceed the broker's limit.
+  if (content.length > MAX_MESSAGE_BYTES) {
+    log('warn', 'dropped an oversized message', { bytes: content.length });
+    return 'dropped';
+  }
   let event;
   try {
     event = JSON.parse(content.toString('utf8'));
@@ -14,7 +22,11 @@ async function processDelivery({ content, validate, verifier, log }) {
   }
   const problems = validate(event);
   if (problems) {
-    log('warn', 'dropped a message that does not match plate.detected.v1', { problems });
+    log('warn', 'dropped a message that does not match plate.detected.v1', { problems: problems.slice(0, 3) });
+    return 'dropped';
+  }
+  if (event.camera_id.length > MAX_CAMERA_ID) {
+    log('warn', 'dropped a message with an over-long camera_id');
     return 'dropped';
   }
   return verifier.handle(event);

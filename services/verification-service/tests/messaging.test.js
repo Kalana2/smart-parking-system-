@@ -21,6 +21,18 @@ test('a good plate event reaches the verifier', async () => {
   assert.deepEqual([result, seen.length], ['published', 1]);
 });
 
+test('oversized or hostile messages are dropped before they are parsed, and cost one short log line', async () => {
+  const verifier = { handle: async () => { throw new Error('must not be called'); } };
+  const logs = [];
+  const log = (...a) => logs.push(JSON.stringify(a));
+  const huge = { length: 70 * 1024, toString() { throw new Error('a huge message must not even be decoded'); } };
+  assert.equal(await processDelivery({ content: huge, validate: validators.validateConsume, verifier, log }), 'dropped');
+  assert.equal(await processDelivery({ content: body({ ...goodEvent, camera_id: 'c'.repeat(51) }), validate: validators.validateConsume, verifier, log }), 'dropped');
+  const manyBadItems = { ...goodEvent, bbox: Array.from({ length: 12000 }, () => 'x') };
+  assert.equal(await processDelivery({ content: body(manyBadItems), validate: validators.validateConsume, verifier, log }), 'dropped');
+  assert.ok(logs.every((l) => l.length < 2000), `a log line was ${Math.max(...logs.map((l) => l.length))} bytes`);
+});
+
 test('garbage is dropped, never retried', async () => {
   const verifier = { handle: async () => { throw new Error('must not be called'); } };
   for (const content of [Buffer.from('not json'), body({ camera_id: 'cam' }), body({ ...goodEvent, plate_text: '' }), Buffer.from('null'), Buffer.from('[1]')]) {

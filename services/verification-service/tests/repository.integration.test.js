@@ -19,13 +19,14 @@ test('the vehicles table in a real database', { skip }, async (t) => {
   await t.test('create, read, list, update, delete', async () => {
     const created = await repo.create({ plate_number: 'TEST0001', owner_name: 'Ann', vehicle_type: 'car' });
     assert.equal(created.plate_number, 'TEST0001');
+    assert.equal(typeof created.id, 'number');
     assert.equal((await repo.findByPlate('TEST0001')).owner_name, 'Ann');
     const listed = await repo.list({ limit: 100, offset: 0 });
     assert.ok(listed.items.some((v) => v.plate_number === 'TEST0001') && listed.total >= 1);
     const updated = await repo.update('TEST0001', { owner_name: null, vehicle_type: 'van' });
     assert.deepEqual([updated.owner_name, updated.vehicle_type], [null, 'van']);
     assert.ok(new Date(updated.updated_at) >= new Date(created.updated_at));
-    await repo.remove('TEST0001');
+    assert.equal(await repo.remove('TEST0001'), created.id);
     assert.equal(await repo.findByPlate('TEST0001'), null);
   });
 

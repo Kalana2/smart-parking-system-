@@ -7,9 +7,19 @@ const { createErrorHandler } = require('./middleware/errorHandler');
 const { log: defaultLog } = require('./utils/logger');
 
 // `ready` answers { ok, reason? }: is every dependency this service needs working?
-function createApp({ vehicles, ready, log = defaultLog }) {
+const hostName = (header) => {
+  const match = /^(\[[^\]]+\]|[^:]+)(?::\d+)?$/.exec(header || '');
+  return match ? match[1].toLowerCase() : '';
+};
+
+function createApp({
+  vehicles, ready, log = defaultLog, allowedHosts = ['localhost', '127.0.0.1', '[::1]', 'verification-service'],
+}) {
   const app = express();
   app.disable('x-powered-by');
+  app.use((req, res, next) => (allowedHosts.includes(hostName(req.headers.host))
+    ? next()
+    : res.status(421).json({ error: 'unknown host' })));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/healthz', (req, res) => res.json({ status: 'ok' }));
@@ -20,7 +30,7 @@ function createApp({ vehicles, ready, log = defaultLog }) {
     });
     res.status(state.ok ? 200 : 503).json(state.ok ? { status: 'ready' } : { status: 'not ready', reason: state.reason });
   });
-  app.use('/vehicles', vehicleRoutes(createVehicleController(vehicles)));
+  app.use('/vehicles', vehicleRoutes(createVehicleController(vehicles, log)));
 
   app.use((req, res) => res.status(404).json({ error: 'not found' }));
   app.use(createErrorHandler(log));

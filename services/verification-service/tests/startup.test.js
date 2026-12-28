@@ -18,6 +18,14 @@ test('a port that is already taken stops the service instead of running without 
   assert.ok(logs.some((l) => l[0] === 'error'));
 });
 
+test('the registry and the verifier use separate pools, so a flood of list requests cannot starve plate verification', () => {
+  const { createPools } = require('../src/models/pool');
+  const pools = createPools(loadConfig({}).postgres);
+  assert.notEqual(pools.http, pools.verifier);
+  assert.ok(pools.http.options.max >= 1 && pools.verifier.options.max >= 1);
+  return Promise.all([pools.http.end(), pools.verifier.end()]);
+});
+
 test('database queries have a time limit, so a frozen database cannot hang requests', async () => {
   const pool = createPool(loadConfig({}).postgres);
   assert.ok(pool.options.query_timeout > 0 && pool.options.query_timeout <= 30000);

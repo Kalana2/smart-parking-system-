@@ -10,6 +10,7 @@ test('defaults match the compose file', () => {
   assert.equal(c.rabbit.publishKey, 'vehicle.verified.v1');
   assert.equal(c.postgres.database, 'smart_parking');
   assert.equal(c.resultTtlSec, 60);
+  assert.ok(c.allowedHosts.includes('localhost') && c.allowedHosts.includes('verification-service'));
   assert.equal(c.rabbit.prefetch, 1); // one at a time: results for a vehicle must come out in order, once
 });
 

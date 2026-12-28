@@ -1,6 +1,6 @@
 'use strict';
 
-const { createPool } = require('./models/pool');
+const { createPools } = require('./models/pool');
 const { loadConfig } = require('./config');
 const { log } = require('./utils/logger');
 const { createApp, startHttp } = require('./app');
@@ -16,14 +16,17 @@ async function main() {
   const config = loadConfig();
   const validators = createValidators({ consumePath: config.schemaConsumePath, publishPath: config.schemaPublishPath });
 
-  const pool = createPool(config.postgres);
-  // Without this handler an error on an idle connection (the database restarting) would crash the whole service.
-  pool.on('error', (err) => log('error', 'idle database connection failed', { error: err.message }));
-  const repository = createVehicleRepository(pool);
+  const pools = createPools(config.postgres);
+  for (const pool of Object.values(pools)) {
+    // Without this handler an error on an idle connection (the database restarting) would crash the whole service.
+    pool.on('error', (err) => log('error', 'idle database connection failed', { error: err.message }));
+  }
+  const repository = createVehicleRepository(pools.http);
+  const verifierRepository = createVehicleRepository(pools.verifier);
 
   let messaging;
   const publish = createPublish({ getChannel: () => messaging.getPublishChannel(), config: config.rabbit, validate: validators.validatePublish });
-  const verifier = createVerifier({ repository, publish, ttlSec: config.resultTtlSec });
+  const verifier = createVerifier({ repository: verifierRepository, publish, ttlSec: config.resultTtlSec });
   messaging = startMessaging({
     config: config.rabbit,
     onMessage: (content) => processDelivery({ content, validate: validators.validateConsume, verifier, log }),
@@ -37,7 +40,7 @@ async function main() {
     }
     return { ok: true };
   };
-  const app = createApp({ vehicles: createVehicleService(repository), ready });
+  const app = createApp({ vehicles: createVehicleService(repository), ready, allowedHosts: config.allowedHosts });
   const server = startHttp(app, config.port, log);
 
   let stopping = false;
@@ -48,7 +51,7 @@ async function main() {
     setTimeout(() => process.exit(1), 10000).unref(); // do not hang on a stuck connection
     server.close();
     await messaging.close();
-    await pool.end();
+    await Promise.all(Object.values(pools).map((pool) => pool.end()));
     process.exit(0);
   };
   process.on('SIGTERM', () => stop('SIGTERM'));

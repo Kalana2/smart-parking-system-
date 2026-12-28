@@ -45,6 +45,9 @@ function loadConfig(env = process.env) {
     schemaConsumePath: text(env, 'EVENT_SCHEMA_CONSUME_PATH', '/app/shared/events/plate.detected.v1.json'),
     schemaPublishPath: text(env, 'EVENT_SCHEMA_PUBLISH_PATH', '/app/shared/events/vehicle.verified.v1.json'),
     // The same vehicle is announced again after this long, or at once if its answer changed.
+    // Only these Host names are served until the gateway adds login: a web page cannot then reach the registry
+    // through a name it controls (DNS rebinding).
+    allowedHosts: text(env, 'ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1],verification-service').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
     resultTtlSec: whole(env, 'RESULT_TTL_SEC', 60, 0, 86400),
   });
 }

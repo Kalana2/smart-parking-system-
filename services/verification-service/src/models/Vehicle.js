@@ -2,7 +2,7 @@
 
 const { DuplicateError, NotFoundError } = require('../utils/errors');
 
-const COLUMNS = 'plate_number, owner_name, vehicle_type, created_at, updated_at';
+const COLUMNS = 'id, plate_number, owner_name, vehicle_type, created_at, updated_at';
 const UPDATABLE = ['owner_name', 'vehicle_type']; // the only columns an update may set; never built from request keys
 const UNIQUE_VIOLATION = '23505';
 
@@ -53,8 +53,9 @@ function createVehicleRepository(pool) {
     },
 
     async remove(plate) {
-      const { rowCount } = await pool.query('DELETE FROM vehicles WHERE plate_number = $1', [plate]);
-      if (rowCount === 0) throw new NotFoundError(`vehicle ${plate}`);
+      const { rows } = await pool.query('DELETE FROM vehicles WHERE plate_number = $1 RETURNING id', [plate]);
+      if (rows.length === 0) throw new NotFoundError(`vehicle ${plate}`);
+      return rows[0].id;
     },
   };
 }

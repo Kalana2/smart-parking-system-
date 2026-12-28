@@ -103,6 +103,35 @@ test('a readiness check that throws is a 503 without the error text', async (t) 
   assert.doesNotMatch(JSON.stringify(res.body), /ECONNREFUSED|10\.0\.0\.5/);
 });
 
+test('requests for some other host name are refused (DNS rebinding), the usual local names are fine', async (t) => {
+  const repo = fakeRepository([{ plate_number: 'ABC1234', owner_name: 'John Silva' }]);
+  const http = require('node:http');
+  const app = createApp({ vehicles: createVehicleService(repo), ready: async () => ({ ok: true }), log: () => {}, allowedHosts: ['localhost', '127.0.0.1', 'verification-service'] });
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => server.close());
+  const withHost = (host) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: server.address().port, path: '/vehicles', headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  assert.equal(await withHost('evil.example'), 421);
+  assert.equal(await withHost('evil.example:3001'), 421);
+  assert.equal(await withHost('localhost:3001'), 200);
+  assert.equal(await withHost('127.0.0.1:8080'), 200);
+  assert.equal(await withHost('verification-service:3001'), 200);
+});
+
+test('every change to the registry is logged with its row number, never the plate or the owner', async (t) => {
+  const logs = [];
+  const repo = fakeRepository();
+  const app = createApp({ vehicles: createVehicleService(repo), ready: async () => ({ ok: true }), log: (...a) => logs.push(a) });
+  const { call, close } = await listen(app);
+  t.after(close);
+  await call('POST', '/vehicles', { plate_number: 'ABC1234', owner_name: 'John Silva' });
+  await call('PUT', '/vehicles/ABC1234', { owner_name: 'Jane Perera' });
+  await call('DELETE', '/vehicles/ABC1234');
+  assert.deepEqual(logs.map((l) => [l[1], l[2].id]), [['vehicle registered', 1], ['vehicle changed', 1], ['vehicle removed', 1]]);
+  assert.doesNotMatch(JSON.stringify(logs), /ABC1234|John|Jane/);
+});
+
 test('unknown routes are a JSON 404', async (t) => {
   const { call, close } = await start();
   t.after(close);
