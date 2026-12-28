@@ -37,6 +37,17 @@ def _get_float(name, default=None, minimum=None, maximum=None):
 	return value
 
 
+def parse_camera_urls(raw):
+	"""Parse "cam_01=http://host:8001,cam_02=http://other:8001"."""
+	urls = {}
+	for entry in raw.split(","):
+		camera_id, _, url = entry.strip().partition("=")
+		if not camera_id or not url.startswith(("http://", "https://")):
+			raise ValueError(f"Invalid CAMERA_URLS entry: {entry!r}")
+		urls[camera_id] = url.rstrip("/")
+	return urls
+
+
 @dataclass(frozen=True)
 class Config:
 	port: int
@@ -46,15 +57,20 @@ class Config:
 	rabbitmq_password: str
 	rabbitmq_exchange: str
 	rabbitmq_consume_key: str
+	rabbitmq_plate_key: str
 	rabbitmq_publish_key: str
 	rabbitmq_retry_max: int
 	rabbitmq_retry_base_sec: float
-	iou_threshold: float
-	slot_defs_path: str
 	consume_schema_path: str
+	plate_schema_path: str
 	publish_schema_path: str
-	detection_service_url: str
-	camera_id: str
+	map_path: str
+	learner_path: str
+	camera_urls: dict
+	camera_timeout_sec: float
+	park_min_sec: float
+	vacancy_sec: float
+	min_visits: int
 
 
 def load_config():
@@ -65,28 +81,19 @@ def load_config():
 		rabbitmq_user=_get_env("RABBITMQ_USER", "parking_admin"),
 		rabbitmq_password=_get_env("RABBITMQ_PASSWORD", "parking_password"),
 		rabbitmq_exchange=os.getenv("RABBITMQ_EXCHANGE", "events"),
-		rabbitmq_consume_key=os.getenv(
-			"RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"
-		),
+		rabbitmq_consume_key=os.getenv("RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"),
+		rabbitmq_plate_key=os.getenv("RABBITMQ_PLATE_KEY", "plate.detected.v1"),
 		rabbitmq_publish_key=os.getenv("RABBITMQ_PUBLISH_KEY", "slot.updated.v1"),
 		rabbitmq_retry_max=_get_int("RABBITMQ_RETRY_MAX", "5", minimum=0),
-		rabbitmq_retry_base_sec=_get_float(
-			"RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1
-		),
-		iou_threshold=_get_float("IOU_THRESHOLD", "0.3", minimum=0.0, maximum=1.0),
-		slot_defs_path=_get_env(
-			"SLOT_DEFS_PATH", "/app/data/slot_defs.json"
-		),
-		consume_schema_path=_get_env(
-			"EVENT_SCHEMA_CONSUME_PATH",
-			"/app/shared/events/vehicle.detected.v1.json",
-		),
-		publish_schema_path=_get_env(
-			"EVENT_SCHEMA_PUBLISH_PATH",
-			"/app/shared/events/slot.updated.v1.json",
-		),
-		detection_service_url=_get_env(
-			"DETECTION_SERVICE_URL", "http://detection-service-overhead:8006"
-		),
-		camera_id=os.getenv("CAMERA_ID", "cam_overhead"),
+		rabbitmq_retry_base_sec=_get_float("RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1),
+		consume_schema_path=_get_env("EVENT_SCHEMA_CONSUME_PATH", "/app/shared/events/vehicle.detected.v1.json"),
+		plate_schema_path=_get_env("EVENT_SCHEMA_PLATE_PATH", "/app/shared/events/plate.detected.v1.json"),
+		publish_schema_path=_get_env("EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/slot.updated.v1.json"),
+		map_path=_get_env("MAP_PATH", "/app/data/map.json"),
+		learner_path=_get_env("LEARNER_PATH", "/app/data/learner.json"),
+		camera_urls=parse_camera_urls(_get_env("CAMERA_URLS", "cam_01=http://detection-service:8001")),
+		camera_timeout_sec=_get_float("CAMERA_TIMEOUT_SEC", "10", minimum=1),
+		park_min_sec=_get_float("PARK_MIN_SEC", "180", minimum=1),
+		vacancy_sec=_get_float("VACANCY_SEC", "60", minimum=1),
+		min_visits=_get_int("MIN_VISITS", "3", minimum=2),
 	)
