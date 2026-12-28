@@ -10,40 +10,10 @@ import pytest
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 sys.path.append(str(SRC_DIR))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 from mapping import CameraMap
-
-WIDTH, HEIGHT = 640, 360
-# The true camera: a 10 x 15 m rectangle of ground seen as a trapezoid in a 640x360 picture.
-GROUND_TO_IMAGE = cv2.getPerspectiveTransform(
-	np.float32([[0, 0], [10, 0], [10, 15], [0, 15]]), np.float32([[120, 300], [520, 310], [430, 120], [200, 115]])
-)
-GRID = [[2, 2], [8, 2], [5, 5], [2, 9], [8, 9], [5, 13], [3, 14], [9, 14], [5, 8]]
-
-
-def to_pixel(ground, k1=0.0):
-	"""What the camera records for a ground point: perspective, then lens bend (same model as the service)."""
-	x, y, w = GROUND_TO_IMAGE @ [ground[0], ground[1], 1.0]
-	undistorted = np.array([x / w, y / w])
-	centre, half_diagonal = np.array([WIDTH / 2, HEIGHT / 2]), math.hypot(WIDTH, HEIGHT) / 2
-	pixel = undistorted
-	for _ in range(80):  # find the distorted pixel whose undistorted position is `undistorted`
-		q = (pixel - centre) / half_diagonal
-		pixel = centre + (undistorted - centre) / (1 + k1 * q @ q)
-	return pixel.tolist()
-
-
-def make(points=GRID, k1=0.0, **overrides):
-	args = {
-		"camera_id": "cam",
-		"image_points": [to_pixel(p, k1) for p in points],
-		"map_points": [list(map(float, p)) for p in points],
-		"image_width": WIDTH,
-		"image_height": HEIGHT,
-	}
-	args.update(overrides)
-	return CameraMap(**args)
-
+from scene import GRID, HEIGHT, WIDTH, make, to_pixel
 
 def test_projection_is_exact_for_exact_clicks():
 	camera = make()
@@ -142,3 +112,13 @@ def test_sloppy_clicks_do_not_invent_a_lens_bend():
 	camera = make(image_points=noisy)  # a straight lens, clicks off by about a pixel
 	assert abs(camera.distortion) < 0.05
 	assert camera.error_m < 0.2
+
+
+def test_ground_to_pixel_is_the_inverse_of_pixel_to_ground():
+	camera = make(k1=-0.12)
+	ground = np.array([[1.5, 3.0], [5.0, 8.0], [9.0, 13.5]])
+	pixels, in_front = camera.source_pixels(ground)
+	assert in_front.all()
+	for p, g in zip(pixels, ground):
+		assert p == pytest.approx(to_pixel(g, -0.12), abs=0.3)
+		assert camera.project(*p) == pytest.approx(g, abs=0.02)

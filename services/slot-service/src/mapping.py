@@ -156,13 +156,33 @@ class CameraMap:
 		mapped, valid = self.project_many([[x, y]])
 		return (float(mapped[0, 0]), float(mapped[0, 1])) if valid[0] else None
 
+	def source_pixels(self, ground):
+		"""For (N, 2) ground points in metres: the picture pixels that show them, and a mask of those in front of the camera."""
+		undistorted, _ = _apply(np.linalg.inv(self.matrix), np.asarray(ground, dtype=np.float64).reshape(-1, 2))
+		finite = np.isfinite(undistorted).all(axis=1)
+		target = np.where(finite[:, None], undistorted, 0.0)
+		in_front = finite & (_apply(self.matrix, target)[1] * self.w_sign > 1e-3)
+		pixels = target.copy()
+		for _ in range(10):  # invert the lens model: find d with undistort(d) == target
+			q = (pixels - self._centre) / self._half_diagonal
+			pixels = self._centre + (target - self._centre) / (1 + self.distortion * (q * q).sum(axis=1, keepdims=True))
+		return pixels, in_front
+
+	def metres_per_pixel_many(self, pixels):
+		"""For (N, 2) pixels: how much ground one pixel step covers there (inf off the ground). Bigger means less trustworthy."""
+		pixels = np.asarray(pixels, dtype=np.float64).reshape(-1, 2)
+		base, ok = self.project_many(pixels)
+		right, ok_x = self.project_many(pixels + [1.0, 0.0])
+		down, ok_y = self.project_many(pixels + [0.0, 1.0])
+		a, b = right - base, down - base  # the columns of the 2x2 Jacobian
+		total = (a * a).sum(axis=1) + (b * b).sum(axis=1)
+		det = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+		with np.errstate(all="ignore"):
+			largest = np.sqrt((total + np.sqrt(np.maximum(total**2 - 4 * det**2, 0))) / 2)  # largest singular value
+		return np.where(ok & ok_x & ok_y, largest, np.inf)
+
 	def metres_per_pixel(self, x, y):
-		"""How much ground one pixel step covers here: the bigger, the less a detection there can be trusted."""
-		mapped, valid = self.project_many([[x, y], [x + 1, y], [x, y + 1]])
-		if not valid.all():
-			return math.inf
-		jacobian = np.stack([mapped[1] - mapped[0], mapped[2] - mapped[0]], axis=1)
-		return float(np.linalg.svd(jacobian, compute_uv=False)[0])
+		return float(self.metres_per_pixel_many([[x, y]])[0])
 
 	def ground_point_of(self, bbox):
 		x1, y1, x2, y2 = bbox
