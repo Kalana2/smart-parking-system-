@@ -64,7 +64,7 @@
     </div>
     <div class="panel" id="panel-draw" hidden>
       <h2>Draw a slot</h2>
-      <div class="hint">Click the map to add corners (at least 3). Press Enter or double-click to finish, Esc to cancel.</div>
+      <div class="hint">Click the map to add corners (at least 3), type an id, then press Add slot. Esc clears the drawing. Nothing is stored until you press Save slots.</div>
       <div class="row"><input id="slot-id" class="grow" placeholder="slot id, e.g. A1"><input id="slot-label" class="grow" placeholder="label (optional)"></div>
       <div class="row"><button id="slot-add" class="primary">Add slot</button><button id="slot-clear">Clear drawing</button></div>
       <h2 style="margin-top:10px">Slots on the map</h2><ul id="slot-list"></ul>
@@ -96,6 +96,8 @@ let drawing = [];
 let points = [];            // calibration points: {px, py, mx, my, error}
 let pictureImg = null;
 let mode = 'live';
+let pictureToken = 0;      // so a slow picture for an earlier camera choice cannot replace the current one
+const typedIds = {};       // slot ids typed for suggestions, kept across the 10 s refresh
 
 function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
 function toast(text, ok) {
@@ -205,7 +207,8 @@ function renderLive() {
 function renderSuggestions(unused) {
   const list = $('suggestions'); list.replaceChildren();
   for (const sg of suggestions) {
-    const li = el('li'); const id = el('input'); id.className = 'grow'; id.placeholder = 'slot id'; id.value = 'L' + (lot.slots.length + 1);
+    const li = el('li'); const id = el('input'); id.className = 'grow'; id.placeholder = 'slot id';
+    id.value = typedIds[sg.id] || 'L' + (lot.slots.length + 1); id.oninput = () => { typedIds[sg.id] = id.value; };
     const accept = el('button', 'Accept'); accept.className = 'primary';
     accept.onclick = async () => { try { await api('POST', '/api/map/suggestions/' + encodeURIComponent(sg.id) + '/accept', { slot_id: id.value }); toast('Slot added', true); await refreshLot(false); pollSuggestions(); } catch (e) { toast(e.message, false); } };
     const reject = el('button', 'No');
@@ -285,9 +288,17 @@ function loadPicture() {
   pictureImg = null; pctx.clearRect(0, 0, picture.width, picture.height);
   const id = $('camera-select').value;
   if (!id) return;
-  const img = new Image();
-  img.onload = () => { pictureImg = img; picture.width = img.naturalWidth; picture.height = img.naturalHeight; loadSaved(); drawPicture(); };
-  img.onerror = () => { loadSaved(); toast('No picture from ' + id + ' yet; is its detection service running?', false); };
+  const token = ++pictureToken, img = new Image();
+  img.onload = () => {
+    if (token !== pictureToken) return;
+    pictureImg = img; picture.width = img.naturalWidth; picture.height = img.naturalHeight; loadSaved(); drawPicture();
+    const saved = lot.cameras.find((c) => c.camera_id === id);
+    if (saved && saved.image_width && (saved.image_width !== img.naturalWidth || saved.image_height !== img.naturalHeight)) {
+      const msg = 'This camera now sends ' + img.naturalWidth + 'x' + img.naturalHeight + ' pictures but was calibrated at ' + saved.image_width + 'x' + saved.image_height + '. Cars are placed wrongly until you calibrate it again.';
+      $('camera-result').textContent = msg; toast(msg, false);
+    }
+  };
+  img.onerror = () => { if (token !== pictureToken) return; loadSaved(); toast('No picture from ' + id + ' yet; is its detection service running?', false); };
   img.src = '/api/map/cameras/' + encodeURIComponent(id) + '/snapshot?t=' + Date.now();
 }
 $('camera-select').onchange = loadPicture;

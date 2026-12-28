@@ -44,6 +44,11 @@ See `.env.example`. `CAMERA_URLS` (`camera_id=url,...`) names every camera's det
 each detection service's `CAMERA_ID`. Event timestamps are compared with this service's clock, so run all
 services on synchronised clocks.
 
+**Upgrading from the single-camera version:** the old `.env` had `CAMERA_ID=cam_overhead` and `IOU_THRESHOLD`.
+Detection now uses `CAMERA_ID` as its own camera name (default `cam_01`) and slot/ANPR use `CAMERA_URLS`; remove the old
+`IOU_THRESHOLD`/`DETECTION_SERVICE_URL`, and make the camera id in `CAMERA_ID`, `CAMERA_URLS` and the calibration the same.
+Frames from a camera with no calibration are ignored, and the log says so once.
+
 Map data is stored in `data/map.json` and `data/learner.json` (git-ignored). A damaged file stops the service
 from starting instead of being overwritten.
 
