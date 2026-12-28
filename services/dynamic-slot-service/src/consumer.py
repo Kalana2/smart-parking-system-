@@ -8,6 +8,8 @@ from jsonschema import Draft202012Validator
 from gap_analyzer import find_gaps
 from stability import GapTracker
 
+VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck", "bicycle"}
+
 
 class Consumer:
 	def __init__(self, config, publisher, on_change=None):
@@ -85,7 +87,7 @@ class Consumer:
 				self.config.stable_sec, self.config.missing_sec, self.config.match_tolerance_px
 			)
 		now = datetime.fromisoformat(payload["timestamp"])
-		boxes = [vehicle["bbox"] for vehicle in payload["vehicles"]]
+		boxes = [v["bbox"] for v in payload["vehicles"] if v["class"] in VEHICLE_CLASSES]
 
 		for change in tracker.update(find_gaps(boxes), now):
 			event = {

@@ -54,3 +54,11 @@ def test_invalid_message_is_dropped():
 	publisher = FakePublisher()
 	Consumer(Config(), publisher)._callback(None, None, None, b"not json")
 	assert publisher.sent == []
+
+
+def test_people_do_not_make_a_parking_gap():
+	publisher = FakePublisher()
+	consumer = Consumer(Config(), publisher)
+	for second in range(7):
+		consumer._callback(None, None, None, message(second).replace(b'"car"', b'"person"'))
+	assert publisher.sent == []
