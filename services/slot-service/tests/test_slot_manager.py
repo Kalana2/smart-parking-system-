@@ -15,9 +15,9 @@ from slot_manager import SlotManager
 SLOT_A = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": ""}
 SLOT_B = {"slot_id": "B1", "polygon": [[20, 0], [30, 0], [30, 10], [20, 10]], "label": ""}
 # Identity-like calibration: one pixel is one decimetre, so pixel (50, 50) is map point (5, 5).
-CAMERA_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+CAMERA_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]}
 # The same ground seen shifted: pixel (50, 50) is map point (25, 5), inside slot B1.
-CAMERA_B_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[20, 0], [30, 0], [30, 10], [20, 10]]}
+CAMERA_B_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[20, 0], [30, 0], [30, 10], [20, 10], [26, 3], [23, 7]]}
 SCHEMA = Path(__file__).resolve().parents[3] / "shared/events/slot.updated.v1.json"
 
 

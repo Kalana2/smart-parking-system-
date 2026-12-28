@@ -13,7 +13,7 @@ sys.path.append(str(SRC_DIR))
 
 import main
 
-CAM = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+CAM = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]}
 SLOT = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": "bay"}
 
 
@@ -50,7 +50,7 @@ def test_calibrate_a_camera_and_draw_slots(api):
 
 
 def test_bad_input_is_a_422_not_a_crash(api):
-	assert api.client.put("/api/map/cameras/cam", json={**CAM, "map_points": CAM["map_points"][:3]}).status_code == 422
+	assert api.client.put("/api/map/cameras/cam", json={**CAM, "map_points": CAM["map_points"][:5]}).status_code == 422
 	assert api.client.put("/api/map/cameras/bad id!", json=CAM).status_code == 422
 	assert api.client.put("/api/map/slots", json={"slots": "nope"}).status_code == 422
 	assert api.client.put("/api/map/slots", json={"slots": [5]}).status_code == 422

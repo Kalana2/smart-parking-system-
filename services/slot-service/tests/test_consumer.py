@@ -43,7 +43,7 @@ class FakePublisher(Publisher):
 def setup(tmp_path):
 	cfg = config(tmp_path)
 	manager = SlotManager(cfg.map_path, camera_timeout_sec=10)
-	manager.set_camera("cam", [[0, 0], [100, 0], [100, 100], [0, 100]], [[0, 0], [10, 0], [10, 10], [0, 10]])
+	manager.set_camera("cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]])
 	manager.set_slots([{"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}])
 	learner = SlotLearner(str(tmp_path / "learner.json"), 180, 60, 3)
 	publisher = FakePublisher(cfg)

@@ -6,7 +6,12 @@ import cv2
 import numpy as np
 
 MAX_ABS_M = 1000.0  # no real lot is larger; also guards against typos
-MAX_ERROR_M = 1.0  # clicks are imprecise, but beyond this the points disagree with each other
+MIN_POINTS = 6  # with 4, the fit is exact and a wrong click cannot be noticed
+MAX_ERROR_M = 0.5  # a point this far off, predicted from all the others, is a wrong click
+MAX_DISTORTION = 0.5
+FIT_DISTORTION_MIN_POINTS = 8  # 9 unknowns (8 for the view, 1 for the lens) need spare points
+NOTICEABLE_BEND_M = 0.005  # below this residual there is nothing for a lens term to explain
+LENS_MUST_HELP = 0.6  # use the lens term only if it cuts the residual to this fraction or less
 GROUND_POINTS = ("bottom", "center")
 
 
@@ -26,14 +31,62 @@ def _has_duplicates(points, resolution):
 	return len({tuple(np.round(p / resolution)) for p in points}) != len(points)
 
 
+def _undistort(points, k1, centre, half_diagonal):
+	"""One-term radial lens model: negative k1 straightens barrel distortion (lines bowing outwards)."""
+	q = (points - centre) / half_diagonal
+	return centre + half_diagonal * q * (1 + k1 * (q * q).sum(axis=-1, keepdims=True))
+
+
+def _fit(image, ground):
+	matrix, _ = cv2.findHomography(image, ground, method=0)
+	if matrix is None or not np.isfinite(matrix).all() or np.linalg.cond(matrix) > 1e8:
+		return None
+	return matrix
+
+
+def _apply(matrix, points):
+	with np.errstate(all="ignore"):
+		h = np.hstack([points, np.ones((len(points), 1))]) @ matrix.T
+		return h[:, :2] / h[:, 2:3], h[:, 2]
+
+
+def _residuals(image, ground):
+	matrix = _fit(image, ground)
+	if matrix is None:
+		return None
+	mapped, _ = _apply(matrix, image)
+	return np.linalg.norm(mapped - ground, axis=1)
+
+
+def _fit_distortion(image, ground, centre, half_diagonal):
+	def cost(k1):
+		residuals = _residuals(_undistort(image, k1, centre, half_diagonal), ground)
+		return math.inf if residuals is None else float(math.sqrt((residuals**2).mean()))
+
+	grid = np.linspace(-0.4, 0.4, 81)
+	costs = [cost(k) for k in grid]
+	best = int(np.argmin(costs))
+	low, high = grid[max(best - 1, 0)], grid[min(best + 1, len(grid) - 1)]
+	for _ in range(30):  # ternary search between the neighbours of the best grid value
+		a, b = low + (high - low) / 3, high - (high - low) / 3
+		low, high = (low, b) if cost(a) < cost(b) else (a, high)
+	k1 = (low + high) / 2
+	if cost(0.0) < NOTICEABLE_BEND_M or cost(k1) > LENS_MUST_HELP * cost(0.0):
+		return 0.0  # a lens term that does not clearly help would only fit the clicks' noise
+	return float(k1)
+
+
 class CameraMap:
-	def __init__(self, camera_id, image_points, map_points, ground_point="bottom"):
+	def __init__(
+		self, camera_id, image_points, map_points, ground_point="bottom",
+		image_width=0, image_height=0, distortion=None,
+	):
 		if ground_point not in GROUND_POINTS:
 			raise ValueError(f"ground_point must be one of {GROUND_POINTS}")
 		image = _points(image_points, "image_points")
 		ground = _points(map_points, "map_points")
-		if len(image) < 4 or len(image) != len(ground):
-			raise ValueError("need at least 4 image points and the same number of map points")
+		if len(image) < MIN_POINTS or len(image) != len(ground):
+			raise ValueError(f"need at least {MIN_POINTS} image points and the same number of map points")
 		if np.abs(ground).max() > MAX_ABS_M:
 			raise ValueError(f"map points must be within {MAX_ABS_M} m of the zero point")
 		if _has_duplicates(image, 1.0) or _has_duplicates(ground, 0.01):
@@ -42,34 +95,74 @@ class CameraMap:
 			if cv2.contourArea(cv2.convexHull(points.astype(np.float32))) < 1e-3 * max(1.0, np.ptp(points, axis=0).max()) ** 2:
 				raise ValueError(f"{name} points are in a line; spread them over the area")
 
-		matrix, _ = cv2.findHomography(image, ground, method=0)
-		if matrix is None or not np.isfinite(matrix).all() or np.linalg.cond(matrix) > 1e8:
-			raise ValueError("these points do not define a usable view; check they are in the same order")
 		self.camera_id = camera_id
 		self.image_points = image.tolist()
 		self.map_points = ground.tolist()
 		self.ground_point = ground_point
-		self.matrix = matrix
+		self.image_width, self.image_height = int(image_width or 0), int(image_height or 0)
+		known_size = self.image_width > 0 and self.image_height > 0
+		self._centre = np.array([self.image_width / 2, self.image_height / 2]) if known_size else np.zeros(2)
+		self._half_diagonal = math.hypot(self.image_width, self.image_height) / 2 if known_size else 1.0
 
-		w = image @ matrix[2, :2] + matrix[2, 2]
+		if distortion is not None:
+			distortion = float(distortion)
+			if not math.isfinite(distortion) or abs(distortion) > MAX_DISTORTION or (distortion and not known_size):
+				raise ValueError(f"distortion must be within +-{MAX_DISTORTION} and needs the picture size")
+			self.distortion = distortion
+		elif known_size and len(image) >= FIT_DISTORTION_MIN_POINTS:
+			self.distortion = _fit_distortion(image, ground, self._centre, self._half_diagonal)
+		else:
+			self.distortion = 0.0
+
+		flat = _undistort(image, self.distortion, self._centre, self._half_diagonal)
+		self.matrix = _fit(flat, ground)
+		if self.matrix is None:
+			raise ValueError("these points do not define a usable view; check they are in the same order")
+		w = _apply(self.matrix, flat)[1]
 		if not (w > 0).all() and not (w < 0).all():
 			raise ValueError("the points are inconsistent: some are on the wrong side of the horizon")
 		self.w_sign = 1.0 if w[0] > 0 else -1.0
 
-		projected = [self.project(*p) for p in image]
-		self.error_m = max(math.dist(p, g) for p, g in zip(projected, ground))
-		if self.error_m > MAX_ERROR_M:
-			raise ValueError(f"points disagree by up to {self.error_m:.1f} m; check them (limit {MAX_ERROR_M} m)")
+		# How well is each point predicted by all the others? A wrong click shows up here.
+		errors, leftover = [], []
+		for i in range(len(image)):
+			others = np.arange(len(image)) != i
+			matrix = _fit(flat[others], ground[others])
+			if matrix is None:
+				errors.append(math.inf)
+				leftover.append(math.inf)
+				continue
+			mapped, _ = _apply(matrix, flat)
+			errors.append(float(np.linalg.norm(mapped[i] - ground[i])))
+			leftover.append(float(np.sqrt((np.linalg.norm(mapped - ground, axis=1)[others] ** 2).mean())))
+		self.point_errors_m = errors
+		self.error_m = max(errors)
+		if not self.error_m <= MAX_ERROR_M:
+			culprit = int(np.argmin(leftover))  # the point whose removal leaves the others agreeing best
+			raise ValueError(
+				f"the points disagree by up to {self.error_m:.2f} m (limit {MAX_ERROR_M} m); "
+				f"point {culprit + 1} is the most likely wrong click, or the points are in a different order"
+			)
+
+	def project_many(self, pixels):
+		"""Map positions (metres) for an (N, 2) array of pixels, and a mask of those that are on the ground."""
+		points = _undistort(np.asarray(pixels, dtype=np.float64).reshape(-1, 2), self.distortion, self._centre, self._half_diagonal)
+		mapped, w = _apply(self.matrix, points)
+		valid = (w * self.w_sign > 1e-9) & np.isfinite(mapped).all(axis=1) & (np.abs(mapped) <= MAX_ABS_M).all(axis=1)
+		return mapped, valid
 
 	def project(self, x, y):
 		"""Map position in metres, or None for a pixel that is not on the ground (beyond the horizon)."""
-		u, v, w = self.matrix @ np.array([x, y, 1.0])
-		if w * self.w_sign <= 1e-9:
-			return None
-		point = (float(u / w), float(v / w))
-		if abs(point[0]) > MAX_ABS_M or abs(point[1]) > MAX_ABS_M:
-			return None
-		return point
+		mapped, valid = self.project_many([[x, y]])
+		return (float(mapped[0, 0]), float(mapped[0, 1])) if valid[0] else None
+
+	def metres_per_pixel(self, x, y):
+		"""How much ground one pixel step covers here: the bigger, the less a detection there can be trusted."""
+		mapped, valid = self.project_many([[x, y], [x + 1, y], [x, y + 1]])
+		if not valid.all():
+			return math.inf
+		jacobian = np.stack([mapped[1] - mapped[0], mapped[2] - mapped[0]], axis=1)
+		return float(np.linalg.svd(jacobian, compute_uv=False)[0])
 
 	def ground_point_of(self, bbox):
 		x1, y1, x2, y2 = bbox
@@ -81,5 +174,9 @@ class CameraMap:
 			"image_points": self.image_points,
 			"map_points": self.map_points,
 			"ground_point": self.ground_point,
+			"image_width": self.image_width,
+			"image_height": self.image_height,
+			"distortion": round(self.distortion, 4),
 			"error_m": round(self.error_m, 3),
+			"point_errors_m": [round(e, 3) for e in self.point_errors_m],
 		}
