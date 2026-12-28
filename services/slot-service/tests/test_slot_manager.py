@@ -12,6 +12,7 @@ sys.path.append(str(SRC_DIR))
 sys.path.append(str(Path(__file__).resolve().parent))
 
 from scene import make as scene_camera, to_pixel
+from outbox import Outbox
 from slot_manager import SlotManager
 
 SLOT_A = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": ""}
@@ -383,3 +384,44 @@ def test_an_unknown_camera_is_reported_once(tmp_path, capsys):
 	for second in range(3):
 		manager.process_vehicles([car(7)], "cam_zzz", now=second)
 	assert capsys.readouterr().out.count("cam_zzz") == 1
+
+
+def test_events_are_queued_in_the_order_the_state_changed(tmp_path):
+	outbox = Outbox()
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, outbox=outbox)
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	manager.set_slots([SLOT_A], now=0)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.set_slots([], now=2)
+	sent = []
+	outbox.flush(sent.append)
+	assert [(e["slot_id"], e["status"]) for e in sent] == [("A1", "occupied"), ("A1", "free")]
+
+
+def test_unsent_events_and_occupancy_survive_a_restart_together(tmp_path):
+	paths = {"state_path": str(tmp_path / "state.json")}
+	first_box = Outbox(path=str(tmp_path / "outbox.json"))
+	first = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, outbox=first_box, **paths)
+	first.set_camera("cam_a", **CAMERA_POINTS)
+	first.set_slots([SLOT_A], now=0)
+	first.process_vehicles([car(7)], "cam_a", now=1)  # the broker is down: nothing is sent
+	box = Outbox(path=str(tmp_path / "outbox.json"))
+	again = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, outbox=box, **paths)
+	assert again.process_vehicles([car(7)], "cam_a", now=100) == []  # same car, nothing new to say
+	sent = []
+	box.flush(sent.append)
+	assert [(e["slot_id"], e["status"], e["track_id"]) for e in sent] == [("A1", "occupied", 7)]
+
+
+def test_nonsense_in_the_state_file_is_ignored_slot_by_slot(tmp_path):
+	import json as _json
+
+	(tmp_path / "state.json").write_text(_json.dumps({
+		"A1": {"track_id": -1, "camera_id": "cam_a", "updated": 5},
+		"B1": {"track_id": 3, "camera_id": "cam_b", "updated": float("nan")},
+	}), encoding="utf-8")
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, state_path=str(tmp_path / "state.json"))
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	manager.set_slots([SLOT_A, SLOT_B], now=0)
+	assert [s["status"] for s in manager.get_states()] == ["free", "free"]
+	assert manager.live(now=1)["slots"]  # and the page's data can be built

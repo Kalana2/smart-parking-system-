@@ -52,12 +52,12 @@ def _flush_loop(state, outbox, publisher):
 def create_app(config, publisher, start_consumer=True):
 	app = FastAPI(title="Slot Service", version="2.0")
 	state = AppState()
+	outbox = Outbox(path=config.outbox_path)
 	manager = SlotManager(
 		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px,
-		config.state_path,
+		config.state_path, outbox,
 	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
-	outbox = Outbox()
 	app.state.manager, app.state.learner, app.state.outbox = manager, learner, outbox
 
 	@app.exception_handler(RequestValidationError)
@@ -83,6 +83,7 @@ def create_app(config, publisher, start_consumer=True):
 	def on_shutdown():
 		state.stop_event.set()
 		learner.flush()
+		outbox.flush(publisher.publish)  # a last try; whatever is left is saved and sent after the restart
 		if state.consumer:
 			state.consumer.close()
 
@@ -119,13 +120,13 @@ def create_app(config, publisher, start_consumer=True):
 
 	@app.delete("/api/map/cameras/{camera_id}")
 	def delete_camera(camera_id: str):
-		outbox.add(manager.delete_camera(camera_id))
+		manager.delete_camera(camera_id)
 		return {"status": "ok"}
 
 	@app.put("/api/map/slots")
 	def put_slots(data: dict):
 		try:
-			outbox.add(manager.set_slots(data["slots"]))
+			manager.set_slots(data["slots"])
 		except INPUT_ERRORS as exc:
 			raise invalid(exc)
 		return lot()
@@ -147,7 +148,7 @@ def create_app(config, publisher, start_consumer=True):
 		if found is None:
 			raise HTTPException(status_code=404, detail="suggestion no longer exists")
 		try:
-			outbox.add(manager.add_slot({"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])}))
+			manager.add_slot({"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])})
 		except INPUT_ERRORS as exc:
 			raise invalid(exc)
 		return lot()

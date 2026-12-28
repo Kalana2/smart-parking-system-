@@ -55,7 +55,8 @@ def _slot(raw):
 
 
 class SlotManager:
-	def __init__(self, map_path, camera_timeout_sec, confirm_frames=1, smooth_frames=1, max_m_per_px=None, state_path=None):
+	def __init__(self, map_path, camera_timeout_sec, confirm_frames=1, smooth_frames=1, max_m_per_px=None, state_path=None, outbox=None):
+		self._outbox = outbox  # events are queued here while the lock is held, so they leave in the order things changed
 		self._path = map_path
 		self._state_path = state_path  # which slots are occupied, so a restart can free the ones whose car left
 		self._unknown_cameras = set()
@@ -99,12 +100,25 @@ class SlotManager:
 			with open(self._state_path, "r", encoding="utf-8") as handle:
 				saved = json.load(handle)
 			for slot_id, held in saved.items():
-				if slot_id in self._states:  # the holding camera is silent until its first frame, so it counts as stale
-					self._states[slot_id].update(status="occupied", track_id=int(held["track_id"]), camera_id=str(held["camera_id"]), updated=float(held["updated"]))
+				try:
+					track_id, camera_id, updated = int(held["track_id"]), str(held["camera_id"]), float(held["updated"])
+					if slot_id not in self._states:
+						continue
+					if track_id < 0 or not camera_id or not math.isfinite(updated):
+						raise ValueError("not a vehicle that could have been seen")
+				except (ValueError, KeyError, TypeError, OverflowError) as exc:
+					print(f"[slots] ignoring saved state of {slot_id}: {exc}")  # one bad entry must not block the others
+					continue
+				# the holding camera is silent until its first frame, so it counts as stale
+				self._states[slot_id].update(status="occupied", track_id=track_id, camera_id=camera_id, updated=updated)
 		except FileNotFoundError:
 			pass
 		except (ValueError, KeyError, TypeError, AttributeError) as exc:
 			print(f"[slots] ignoring damaged {self._state_path}: {exc}")  # derived data: not worth stopping for
+
+	def _emit(self, changes):
+		if self._outbox and changes:
+			self._outbox.add(changes)
 
 	def _save_state(self):
 		"""Best effort: losing this only means a restart cannot free a slot whose car left meanwhile."""
@@ -177,6 +191,7 @@ class SlotManager:
 			]
 			if freed:
 				self._save_state()
+				self._emit(freed)
 			return freed
 
 	def add_slot(self, raw, now=None):
@@ -207,6 +222,7 @@ class SlotManager:
 			self._states = {slot_id: self._states.get(slot_id) or _new_state() for slot_id in self._slots}
 			if changes:
 				self._save_state()
+				self._emit(changes)
 		return changes
 
 	# --- live state ----------------------------------------------------------
@@ -306,6 +322,7 @@ class SlotManager:
 					state["streaks"].pop(camera_id, None)
 			if changes:
 				self._save_state()
+				self._emit(changes)
 			return changes
 
 	def _seen_by_another(self, shape, camera_id, now):

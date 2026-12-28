@@ -83,12 +83,11 @@ class Consumer:
 			return
 		now = datetime.fromisoformat(payload["timestamp"]).timestamp()
 		changes = self.slot_manager.process_vehicles(payload["vehicles"], camera_id, now)
-		self.outbox.add(changes)  # queued before anything else can fail
+		# the manager has already queued `changes` in the outbox, before anything below could fail
 		try:
 			self.learner.observe(self.slot_manager.outside_slots(camera_id), now)
 			for change in changes:
-				if change["status"] == "occupied":
-					self.learner.slot_used(change["slot_id"], now)
+				self.learner.slot_used(change["slot_id"], now)  # in use until the moment it emptied, too
 		except Exception as exc:
 			print(f"[consumer] learner failed (slot events are unaffected): {exc}")
 		self.flush()

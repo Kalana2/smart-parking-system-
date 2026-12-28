@@ -32,7 +32,7 @@ def api(tmp_path, monkeypatch):
 		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"), state_path=str(tmp_path / "state.json"),
 		camera_urls={"cam": "http://camera:8001"}, camera_timeout_sec=10,
 		park_min_sec=180, vacancy_sec=60, min_visits=3,
-		confirm_frames=1, smooth_frames=1, max_m_per_px=0.25,
+		confirm_frames=1, smooth_frames=1, max_m_per_px=0.25, outbox_path=str(tmp_path / "outbox.json"),
 	)
 	publisher = Publisher()
 	app = main.create_app(config, publisher, start_consumer=False)
@@ -63,11 +63,10 @@ def test_removing_an_occupied_slot_queues_free_without_blocking_the_request(api)
 	api.client.put("/api/map/cameras/cam", json=CAM)
 	api.client.put("/api/map/slots", json={"slots": [SLOT]})
 	api.app.state.manager.process_vehicles([{"track_id": 4, "class": "car", "bbox": [45, 40, 55, 50]}], "cam")
-	api.app.state.outbox.add([])  # nothing yet
 	api.client.put("/api/map/slots", json={"slots": []})
 	assert api.publisher.sent == []  # the request did not publish; the background sender does
 	api.app.state.outbox.flush(api.publisher.publish)
-	assert [(e["slot_id"], e["status"], e["track_id"]) for e in api.publisher.sent] == [("A1", "free", 4)]
+	assert [(e["slot_id"], e["status"], e["track_id"]) for e in api.publisher.sent] == [("A1", "occupied", 4), ("A1", "free", 4)]
 
 
 def test_deleting_a_camera_queues_free_for_its_slots(api):
@@ -76,7 +75,7 @@ def test_deleting_a_camera_queues_free_for_its_slots(api):
 	api.app.state.manager.process_vehicles([{"track_id": 4, "class": "car", "bbox": [45, 40, 55, 50]}], "cam")
 	assert api.client.delete("/api/map/cameras/cam").status_code == 200
 	api.app.state.outbox.flush(api.publisher.publish)
-	assert [(e["slot_id"], e["status"]) for e in api.publisher.sent] == [("A1", "free")]
+	assert [(e["slot_id"], e["status"]) for e in api.publisher.sent] == [("A1", "occupied"), ("A1", "free")]
 
 
 def test_background_and_camera_snapshot_only_for_configured_cameras(api):

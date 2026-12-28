@@ -8,6 +8,7 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 sys.path.append(str(SRC_DIR))
 
 from consumer import Consumer
+from outbox import Outbox
 from publisher import Publisher
 from slot_learner import SlotLearner
 from slot_manager import SlotManager
@@ -42,12 +43,13 @@ class FakePublisher(Publisher):
 
 def setup(tmp_path):
 	cfg = config(tmp_path)
-	manager = SlotManager(cfg.map_path, camera_timeout_sec=10)
+	outbox = Outbox()
+	manager = SlotManager(cfg.map_path, camera_timeout_sec=10, outbox=outbox)
 	manager.set_camera("cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]])
 	manager.set_slots([{"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}])
 	learner = SlotLearner(str(tmp_path / "learner.json"), 180, 60, 3)
 	publisher = FakePublisher(cfg)
-	return SimpleNamespace(consumer=Consumer(cfg, manager, publisher, learner), manager=manager, publisher=publisher)
+	return SimpleNamespace(consumer=Consumer(cfg, manager, publisher, learner, outbox), manager=manager, publisher=publisher)
 
 
 def vehicles_message(second, vehicles):
@@ -117,3 +119,12 @@ def test_a_learner_failure_does_not_lose_the_slot_event(tmp_path):
 	app.consumer.learner.slot_used = broken
 	deliver(app.consumer, VEHICLE, vehicles_message(1, CAR))
 	assert [e["status"] for e in app.publisher.sent] == ["occupied"]
+
+
+def test_a_slot_that_just_became_free_counts_as_used(tmp_path):
+	app = setup(tmp_path)
+	used = []
+	app.consumer.learner.slot_used = lambda slot_id, now: used.append(slot_id)
+	deliver(app.consumer, VEHICLE, vehicles_message(1, CAR))
+	deliver(app.consumer, VEHICLE, vehicles_message(2, []))
+	assert used == ["A1", "A1"]  # on occupied and on free: it was in use until the moment it emptied
