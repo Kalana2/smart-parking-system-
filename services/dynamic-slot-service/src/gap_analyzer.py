@@ -1,0 +1,32 @@
+"""Find the empty space between neighbouring vehicles. Boxes are [x1, y1, x2, y2]."""
+
+
+def _same_row(box, row):
+	top, bottom = min(b[1] for b in row), max(b[3] for b in row)
+	overlap = min(box[3], bottom) - max(box[1], top)
+	return overlap >= 0.5 * min(box[3] - box[1], bottom - top)
+
+
+def _rows(boxes):
+	rows = []
+	for box in sorted(boxes, key=lambda b: b[1]):
+		row = next((r for r in rows if _same_row(box, r)), None)
+		if row is None:
+			rows.append([box])
+		else:
+			row.append(box)
+	return rows
+
+
+def find_gaps(boxes):
+	"""Return [x, y, width, height] for each space between neighbours in a row."""
+	gaps = []
+	for row in _rows(boxes):
+		left = None  # the vehicle reaching furthest right so far
+		for box in sorted(row, key=lambda b: b[0]):
+			if left and box[0] > left[2]:
+				height = max(left[3] - left[1], box[3] - box[1])
+				gaps.append([left[2], min(left[1], box[1]), box[0] - left[2], height])
+			if left is None or box[2] > left[2]:
+				left = box
+	return gaps
