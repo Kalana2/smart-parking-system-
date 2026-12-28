@@ -22,4 +22,12 @@ class DuplicateError extends Error {
   }
 }
 
-module.exports = { ValidationError, NotFoundError, DuplicateError };
+// A message that can never be processed, however often it is retried: it is dropped, not requeued.
+class PermanentError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'PermanentError';
+  }
+}
+
+module.exports = { ValidationError, NotFoundError, DuplicateError, PermanentError };
