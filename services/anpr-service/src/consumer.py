@@ -1,6 +1,5 @@
 import json
 import time
-from collections import OrderedDict
 from datetime import datetime, timezone
 
 import cv2
@@ -28,8 +27,6 @@ class Consumer:
 		self.plate_detector = PlateDetector(config)
 		self.ocr = OcrEngine(config)
 		self.dedup = OcrDedup(config.ocr_interval_sec)
-		self._frame_cache = OrderedDict()  # frame_id -> np.ndarray
-		self._frame_cache_max = 3
 		self.connection = None
 		self.channel = None
 		self._should_stop = False
@@ -57,16 +54,18 @@ class Consumer:
 			exchange_type="topic",
 			durable=True,
 		)
-		result = self.channel.queue_declare(queue="", exclusive=True)
+		result = self.channel.queue_declare(
+			# OCR is slower than the camera. Keep only the newest frames; older ones are gone from detection.
+			queue="", exclusive=True, arguments={"x-max-length": 4, "x-overflow": "drop-head"}
+		)
 		queue_name = result.method.queue
 		self.channel.queue_bind(
 			exchange=self.config.rabbitmq_exchange,
 			queue=queue_name,
 			routing_key=self.config.rabbitmq_consume_key,
 		)
-		self.channel.basic_consume(
-			queue=queue_name, on_message_callback=self._callback, auto_ack=True
-		)
+		self.channel.basic_qos(prefetch_count=1)  # must precede basic_consume to apply to it
+		self.channel.basic_consume(queue=queue_name, on_message_callback=self._callback)
 
 	def close(self):
 		self._should_stop = True
@@ -83,24 +82,20 @@ class Consumer:
 			message = "; ".join(err.message for err in errors)
 			raise ValueError(f"Event schema validation failed: {message}")
 
-	def _fetch_frame(self, frame_id):
-		if frame_id in self._frame_cache:
-			self._frame_cache.move_to_end(frame_id)
-			return self._frame_cache[frame_id]
-
-		url = self.config.detection_service_url.rstrip("/") + "/snapshot"
-		resp = httpx.get(url, timeout=self.config.snapshot_timeout_sec)
+	def _fetch_frame(self, camera_id, frame_id):
+		"""The exact frame the event describes; any other frame would put the boxes in the wrong place."""
+		base_url = self.config.camera_urls.get(camera_id)
+		if base_url is None:
+			print(f"[consumer] no CAMERA_URLS entry for {camera_id}")
+			return None
+		resp = httpx.get(
+			f"{base_url}/snapshot",
+			params={"frame_id": frame_id},
+			timeout=self.config.snapshot_timeout_sec,
+		)
 		if resp.status_code != 200:
 			return None
-		data = np.frombuffer(resp.content, dtype=np.uint8)
-		frame = cv2.imdecode(data, cv2.IMREAD_COLOR)
-		if frame is None:
-			return None
-
-		self._frame_cache[frame_id] = frame
-		while len(self._frame_cache) > self._frame_cache_max:
-			self._frame_cache.popitem(last=False)
-		return frame
+		return cv2.imdecode(np.frombuffer(resp.content, dtype=np.uint8), cv2.IMREAD_COLOR)
 
 	def _process_vehicle(self, frame, camera_id, frame_id, vehicle):
 		track_id = vehicle["track_id"]
@@ -115,7 +110,7 @@ class Consumer:
 		text, confidence = self.ocr.read(prepared)
 		if text is None:
 			return
-		if not self.dedup.should_process(track_id, text):
+		if not self.dedup.should_process((camera_id, track_id), text):
 			return
 
 		payload = {
@@ -146,11 +141,13 @@ class Consumer:
 			payload = json.loads(body.decode("utf-8"))
 			self._validate(payload)
 
-			camera_id = payload.get("camera_id", self.config.camera_id)
-			frame_id = payload.get("frame_id", 0)
-			vehicles = payload.get("vehicles", [])
+			camera_id = payload["camera_id"]
+			frame_id = payload["frame_id"]
+			vehicles = payload["vehicles"]
+			if not vehicles:
+				return
 
-			frame = self._fetch_frame(frame_id)
+			frame = self._fetch_frame(camera_id, frame_id)
 			if frame is None:
 				print(
 					f"[consumer] frame {frame_id} unavailable, skipping"
@@ -165,12 +162,13 @@ class Consumer:
 
 		except Exception as exc:
 			print(f"[consumer] processing failed: {exc}")
+		finally:
+			ch.basic_ack(method.delivery_tag)
 
 	def run(self):
 		while not self._should_stop:
 			try:
 				self.connect()
-				self.channel.basic_qos(prefetch_count=1)
 				self.channel.start_consuming()
 			except Exception as exc:
 				print(f"[consumer] connection error: {exc}")

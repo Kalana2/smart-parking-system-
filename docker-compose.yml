@@ -81,6 +81,7 @@ services:
     environment:
       <<: *common-environment
       PORT: 8001
+      CAMERA_ID: ${CAMERA_ID:-cam_01}
       MODEL_PATH: ${MODEL_PATH:-/app/models/yolov8n.pt}
       CAMERA_SOURCE: ${CAMERA_SOURCE:-/app/videos/sample.mp4}
       CAMERA_LOOP: ${CAMERA_LOOP:-true}
@@ -123,8 +124,7 @@ services:
       PORT: 8003
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/plate.detected.v1.json
-      DETECTION_SERVICE_URL: ${DETECTION_SERVICE_URL:-http://detection-service:8001}
-      CAMERA_ID: ${CAMERA_ID:-cam_overhead}
+      CAMERA_URLS: ${CAMERA_URLS:-cam_01=http://detection-service:8001}
       RABBITMQ_CONSUME_KEY: vehicle.detected.v1
       RABBITMQ_PUBLISH_KEY: plate.detected.v1
       PYTHONUNBUFFERED: "1"
