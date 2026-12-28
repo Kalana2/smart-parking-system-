@@ -1,0 +1,90 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+
+SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+sys.path.append(str(SRC_DIR))
+
+import main
+
+CAM = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+SLOT = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": "bay"}
+
+
+class Publisher:
+	def __init__(self):
+		self.sent = []
+
+	def publish(self, event):
+		self.sent.append(event)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+	config = SimpleNamespace(
+		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"),
+		camera_urls={"cam": "http://camera:8001"}, camera_timeout_sec=10,
+		park_min_sec=180, vacancy_sec=60, min_visits=3,
+	)
+	publisher = Publisher()
+	app = main.create_app(config, publisher, start_consumer=False)
+	jpeg = cv2.imencode(".jpg", np.full((100, 100, 3), 200, np.uint8))[1].tobytes()
+	monkeypatch.setattr(main.httpx, "get", lambda url, **kw: SimpleNamespace(status_code=200, content=jpeg))
+	return SimpleNamespace(client=TestClient(app), publisher=publisher, app=app)
+
+
+def test_calibrate_a_camera_and_draw_slots(api):
+	assert api.client.put("/api/map/cameras/cam", json=CAM).json()["error_m"] < 0.01
+	assert api.client.put("/api/map/slots", json={"slots": [SLOT]}).status_code == 200
+	lot = api.client.get("/api/map").json()
+	assert [c["camera_id"] for c in lot["cameras"]] == ["cam"]
+	assert lot["slots"][0]["label"] == "bay"
+	assert lot["bounds"] == [-2.0, -2.0, 12.0, 12.0]
+
+
+def test_bad_input_is_a_422_not_a_crash(api):
+	assert api.client.put("/api/map/cameras/cam", json={**CAM, "map_points": CAM["map_points"][:3]}).status_code == 422
+	assert api.client.put("/api/map/cameras/bad id!", json=CAM).status_code == 422
+	assert api.client.put("/api/map/slots", json={"slots": "nope"}).status_code == 422
+	assert api.client.put("/api/map/slots", json={"slots": [5]}).status_code == 422
+	assert api.client.put("/api/map/cameras/cam", json=["x"]).status_code == 422
+
+
+def test_removing_an_occupied_slot_publishes_free(api):
+	api.client.put("/api/map/cameras/cam", json=CAM)
+	api.client.put("/api/map/slots", json={"slots": [SLOT]})
+	api.app.state.manager.process_vehicles([{"track_id": 4, "class": "car", "bbox": [45, 40, 55, 50]}], "cam")
+	api.client.put("/api/map/slots", json={"slots": []})
+	assert [(e["slot_id"], e["status"], e["track_id"]) for e in api.publisher.sent] == [("A1", "free", 4)]
+
+
+def test_background_and_camera_snapshot_only_for_configured_cameras(api):
+	api.client.put("/api/map/cameras/cam", json=CAM)
+	assert api.client.get("/api/map/background.png").headers["content-type"] == "image/png"
+	assert api.client.get("/api/map/cameras/cam/snapshot").status_code == 200
+	assert api.client.get("/api/map/cameras/elsewhere/snapshot").status_code == 404
+
+
+def test_suggestion_can_be_accepted_or_rejected(api):
+	learner = api.app.state.learner
+	t = 0
+	for _ in range(3):
+		for t in range(t + 1000, t + 1300, 10):
+			learner.observe([(20, 30)], t)
+		learner.observe([], t + 100)
+		t += 100
+	[suggestion] = api.client.get("/api/map/suggestions").json()["suggestions"]
+	accepted = api.client.post(f"/api/map/suggestions/{suggestion['id']}/accept", json={"slot_id": "L1"})
+	assert accepted.status_code == 200
+	assert [s["slot_id"] for s in api.client.get("/api/map").json()["slots"]] == ["L1"]
+	assert api.client.post("/api/map/suggestions/nothing/reject").status_code == 404
+
+
+def test_map_page_is_served(api):
+	assert api.client.get("/map").status_code == 200
