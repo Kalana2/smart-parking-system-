@@ -1,0 +1,26 @@
+ARG PYTHON_IMAGE=python:3.11-slim
+FROM ${PYTHON_IMAGE}
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+COPY requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir -r /app/requirements.txt
+
+COPY src/ src/
+
+# Outside /app so the dev compose source mount does not hide it.
+COPY --chmod=755 <<"EOF" /usr/local/bin/entrypoint.sh
+#!/bin/sh
+export PYTHONPATH=/app/src
+exec python -m uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8005}
+EOF
+
+RUN useradd --create-home app
+USER app
+
+EXPOSE 8005
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
