@@ -22,7 +22,7 @@ MAX_SLOTS = 500
 
 
 def _new_state():
-	return {"status": "free", "track_id": -1, "camera_id": "", "updated": 0, "streaks": {}, "absent": 0, "switch": None}
+	return {"status": "free", "track_id": -1, "camera_id": "", "updated": 0, "streaks": {}, "absent": 0, "absent_since": 0, "switch": None}
 
 
 def _iso(epoch):
@@ -244,11 +244,11 @@ class SlotManager:
 
 	def _free(self, slot_id, state, now):
 		event = self._event(slot_id, state, "free", now)  # names the vehicle that left
-		state.update(status="free", track_id=-1, camera_id="", updated=now, streaks={}, absent=0, switch=None)
+		state.update(status="free", track_id=-1, camera_id="", updated=now, streaks={}, absent=0, absent_since=0, switch=None)
 		return event
 
 	def _occupy(self, slot_id, state, camera_id, track_id, now):
-		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0, switch=None)
+		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0, absent_since=0, switch=None)
 		return self._event(slot_id, state, "occupied", now)
 
 	def process_vehicles(self, vehicles, camera_id, now=None):
@@ -306,17 +306,18 @@ class SlotManager:
 								changes.append(self._occupy(slot_id, state, camera_id, candidate, now))
 					else:
 						state["switch"] = None
+						if state["absent"] == 0:
+							state["absent_since"] = now
 						state["absent"] += 1
-						if state["absent"] >= self._confirm:
-							other = self._seen_by_another(shape, camera_id, now)
-							if other:  # this camera lost the car, but another live one still sees it
-								changes.append(self._occupy(slot_id, state, *other, now))
-							else:
-								changes.append(self._free(slot_id, state, now))
-				elif inside and self._stale(state["camera_id"], now):
-					# The holder has gone quiet, which proves nothing: take over only on the same evidence as for a free slot.
+						# This camera lost the car. Free the slot only if no other live camera is looking at a vehicle in it
+						# right now; if one is, wait for it to confirm (handover below) or to stop seeing it.
+						if state["absent"] >= self._confirm and not self._watched_by_another(state, camera_id, now):
+							changes.append(self._free(slot_id, state, now))
+				elif inside:
 					streak = state["streaks"][camera_id] = state["streaks"].get(camera_id, 0) + 1
-					if streak >= self._confirm:
+					holder_quiet = self._stale(state["camera_id"], now)  # silent: proves nothing about the car
+					holder_lost_it = state["absent"] >= self._confirm  # live, but no longer sees it
+					if streak >= self._confirm and (holder_quiet or holder_lost_it):
 						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
 				else:
 					state["streaks"].pop(camera_id, None)
@@ -325,15 +326,12 @@ class SlotManager:
 				self._emit(changes)
 			return changes
 
-	def _seen_by_another(self, shape, camera_id, now):
-		"""(camera_id, track_id) of a live camera other than `camera_id` that currently has a vehicle in `shape`."""
-		for other, seen in sorted(self._seen.items()):
-			if other == camera_id or self._stale(other, now):
-				continue
-			inside = sorted(d["track_id"] for d in seen["vehicles"] if shape.covers(Point(d["x"], d["y"])))
-			if inside:
-				return other, inside[0]
-		return None
+	def _watched_by_another(self, state, camera_id, now):
+		"""Does a live camera other than `camera_id` see a vehicle in this slot in its latest frame, newer than the holder's first empty one?"""
+		return any(
+			other != camera_id and streak > 0 and not self._stale(other, now) and self._seen[other]["at"] >= state["absent_since"]
+			for other, streak in state["streaks"].items()
+		)
 
 	def outside_slots(self, camera_id):
 		"""(x, y, "camera:track") of the latest frame's vehicles that are in no slot."""

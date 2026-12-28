@@ -425,3 +425,26 @@ def test_nonsense_in_the_state_file_is_ignored_slot_by_slot(tmp_path):
 	manager.set_slots([SLOT_A, SLOT_B], now=0)
 	assert [s["status"] for s in manager.get_states()] == ["free", "free"]
 	assert manager.live(now=1)["slots"]  # and the page's data can be built
+
+
+def test_a_camera_that_died_before_the_car_left_does_not_inherit_the_slot(tmp_path):
+	manager = three_cameras(tmp_path, confirm_frames=3)
+	feed(manager, "cam_a", [[car(7)]] * 3, start=1)
+	for second in (3.5, 4.5, 5.5):
+		manager.process_vehicles([car(8)], "cam_c", now=second)  # cam_c sees the car too, then goes silent
+	changes = feed(manager, "cam_a", [[], [], []], start=8)
+	assert statuses(changes) == [("A1", "free", 7, "cam_a")]
+	assert feed(manager, "cam_a", [[]] * 20, start=12) == []
+	assert manager.get_state("A1")["status"] == "free"
+
+
+def test_a_car_another_camera_glimpses_once_does_not_cause_a_false_handover(tmp_path):
+	manager = three_cameras(tmp_path, confirm_frames=3)
+	feed(manager, "cam_a", [[car(7)]] * 3, start=1)
+	changes = []
+	changes += manager.process_vehicles([], "cam_a", now=8)
+	changes += manager.process_vehicles([car(99)], "cam_c", now=8.2)  # a passing car, seen once
+	changes += manager.process_vehicles([], "cam_a", now=9)
+	changes += manager.process_vehicles([], "cam_c", now=9.2)
+	changes += manager.process_vehicles([], "cam_a", now=10)
+	assert statuses(changes) == [("A1", "free", 7, "cam_a")]
