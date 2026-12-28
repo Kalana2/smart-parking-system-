@@ -81,6 +81,7 @@ services:
     environment:
       <<: *common-environment
       PORT: 8001
+      CAMERA_ID: ${CAMERA_ID:-cam_01}
       MODEL_PATH: ${MODEL_PATH:-/app/models/yolov8n.pt}
       CAMERA_SOURCE: ${CAMERA_SOURCE:-/app/videos/sample.mp4}
       CAMERA_LOOP: ${CAMERA_LOOP:-true}
@@ -94,6 +95,29 @@ services:
       - ./shared:/app/shared:ro
       - ./videos:/app/videos:ro
 
+  # A second camera: docker compose --profile second-camera up, with CAMERA_URLS naming both cameras.
+  detection-service-2:
+    <<: *app-common
+    profiles: ["second-camera"]
+    build:
+      context: ./services/detection-service
+    environment:
+      <<: *common-environment
+      PORT: 8001
+      CAMERA_ID: cam_02
+      MODEL_PATH: ${MODEL_PATH:-/app/models/yolov8n.pt}
+      CAMERA_SOURCE: ${CAMERA_SOURCE_2:-/app/videos/sample.mp4}
+      CAMERA_LOOP: ${CAMERA_LOOP:-true}
+      CONFIDENCE_THRESHOLD: ${CONFIDENCE_THRESHOLD:-0.5}
+      FRAME_SKIP: ${FRAME_SKIP:-3}
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "8006:8001"
+    volumes:
+      - ./models:/app/models:ro
+      - ./shared:/app/shared:ro
+      - ./videos:/app/videos:ro
+
   slot-service:
     <<: *app-common
     build:
@@ -101,15 +125,20 @@ services:
     environment:
       <<: *common-environment
       PORT: 8002
-      IOU_THRESHOLD: ${IOU_THRESHOLD:-0.3}
-      SLOT_DEFS_PATH: /app/data/slot_defs.json
+      MAP_PATH: /app/data/map.json
+      LEARNER_PATH: /app/data/learner.json
+      STATE_PATH: /app/data/state.json
+      OUTBOX_PATH: /app/data/outbox.json
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
+      EVENT_SCHEMA_PLATE_PATH: /app/shared/events/plate.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/slot.updated.v1.json
-      DETECTION_SERVICE_URL: ${DETECTION_SERVICE_URL:-http://detection-service:8001}
-      CAMERA_ID: ${CAMERA_ID:-cam_overhead}
+      CAMERA_URLS: ${CAMERA_URLS:-cam_01=http://detection-service:8001}
+      CONFIRM_FRAMES: ${CONFIRM_FRAMES:-3}
+      SMOOTH_FRAMES: ${SMOOTH_FRAMES:-5}
+      MAX_METRES_PER_PIXEL: ${MAX_METRES_PER_PIXEL:-0.25}
       PYTHONUNBUFFERED: "1"
     ports:
-      - "8002:8002"
+      - "127.0.0.1:8002:8002"  # the map page can change the map and has no login; reach it through the gateway later
     volumes:
       - ./shared:/app/shared:ro
       - ./services/slot-service/data:/app/data
@@ -123,8 +152,7 @@ services:
       PORT: 8003
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/plate.detected.v1.json
-      DETECTION_SERVICE_URL: ${DETECTION_SERVICE_URL:-http://detection-service:8001}
-      CAMERA_ID: ${CAMERA_ID:-cam_overhead}
+      CAMERA_URLS: ${CAMERA_URLS:-cam_01=http://detection-service:8001}
       RABBITMQ_CONSUME_KEY: vehicle.detected.v1
       RABBITMQ_PUBLISH_KEY: plate.detected.v1
       PYTHONUNBUFFERED: "1"

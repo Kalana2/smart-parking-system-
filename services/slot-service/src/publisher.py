@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 import uuid
 
@@ -12,6 +13,7 @@ class Publisher:
 		self.validator = self._load_schema(config.publish_schema_path)
 		self.connection = None
 		self.channel = None
+		self._lock = threading.Lock()  # the consumer thread and the API both publish
 
 	def _load_schema(self, schema_path):
 		with open(schema_path, "r", encoding="utf-8") as handle:
@@ -38,9 +40,9 @@ class Publisher:
 		)
 
 	def close(self):
-		if self.channel:
+		if self.channel and self.channel.is_open:
 			self.channel.close()
-		if self.connection:
+		if self.connection and self.connection.is_open:
 			self.connection.close()
 
 	def _validate(self, payload):
@@ -50,6 +52,10 @@ class Publisher:
 			raise ValueError(f"Event schema validation failed: {message}")
 
 	def publish(self, payload):
+		with self._lock:
+			self._publish(payload)
+
+	def _publish(self, payload):
 		payload["event_id"] = str(uuid.uuid4())
 		self._validate(payload)
 		body = json.dumps(payload).encode("utf-8")

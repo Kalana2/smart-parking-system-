@@ -14,7 +14,8 @@ RUN pip uninstall -y opencv-python && pip install --no-cache-dir --force-reinsta
 
 COPY src/ src/
 
-COPY --chmod=755 <<"EOF" /app/entrypoint.sh
+# Outside /app so the dev compose source mount does not hide it.
+COPY --chmod=755 <<"EOF" /usr/local/bin/entrypoint.sh
 #!/bin/sh
 export PYTHONPATH=/app/src
 exec python -m uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8003}
@@ -22,4 +23,4 @@ EOF
 
 EXPOSE 8003
 
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

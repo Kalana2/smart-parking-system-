@@ -1,7 +1,7 @@
 # ANPR Service
 
-The ANPR service consumes `vehicle.detected.v1` events, fetches the current frame from the
-detection service (`GET /snapshot`), crops each vehicle's plate region, extracts the plate
+The ANPR service consumes `vehicle.detected.v1` events, fetches the exact frame of each event from the
+camera's detection service (`GET /snapshot?frame_id=N`), crops each vehicle's plate region, extracts the plate
 text with EasyOCR, and publishes `plate.detected.v1` events to RabbitMQ.
 
 ## Features
@@ -30,7 +30,7 @@ Environment variables (see `src/config.py` for defaults):
 | ---------------------------- | ---------------------------------------- |
 | `RABBITMQ_CONSUME_KEY`       | `vehicle.detected.v1`                    |
 | `RABBITMQ_PUBLISH_KEY`       | `plate.detected.v1`                      |
-| `DETECTION_SERVICE_URL`      | `http://detection-service:8001`          |
+| `CAMERA_URLS`                | `cam_01=http://detection-service:8001` (`camera_id=url`, comma separated) |
 | `OCR_LANGUAGE`               | `en`                                     |
 | `OCR_INTERVAL_SEC`           | `3.0`                                    |
 | `OCR_MIN_CONFIDENCE`         | `0.4`                                    |

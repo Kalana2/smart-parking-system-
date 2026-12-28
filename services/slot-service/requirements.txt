@@ -5,3 +5,5 @@ shapely==2.0.6
 jsonschema==4.23.0
 httpx==0.28.1
 pytest==8.3.4
+opencv-python-headless
+numpy

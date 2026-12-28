@@ -37,6 +37,17 @@ def _get_float(name, default=None, minimum=None, maximum=None):
 	return value
 
 
+def parse_camera_urls(raw):
+	"""Parse "cam_01=http://host:8001,cam_02=http://other:8001"."""
+	urls = {}
+	for entry in raw.split(","):
+		camera_id, _, url = entry.strip().partition("=")
+		if not camera_id or not url.startswith(("http://", "https://")):
+			raise ValueError(f"Invalid CAMERA_URLS entry: {entry!r}")
+		urls[camera_id] = url.rstrip("/")
+	return urls
+
+
 @dataclass(frozen=True)
 class Config:
 	port: int
@@ -51,8 +62,7 @@ class Config:
 	rabbitmq_retry_base_sec: float
 	consume_schema_path: str
 	publish_schema_path: str
-	detection_service_url: str
-	camera_id: str
+	camera_urls: dict
 	ocr_language: str
 	ocr_interval_sec: float
 	ocr_min_confidence: float
@@ -84,10 +94,9 @@ def load_config():
 			"EVENT_SCHEMA_PUBLISH_PATH",
 			"/app/shared/events/plate.detected.v1.json",
 		),
-		detection_service_url=_get_env(
-			"DETECTION_SERVICE_URL", "http://detection-service:8001"
+		camera_urls=parse_camera_urls(
+			_get_env("CAMERA_URLS", "cam_01=http://detection-service:8001")
 		),
-		camera_id=os.getenv("CAMERA_ID", "cam_overhead"),
 		ocr_language=os.getenv("OCR_LANGUAGE", "en"),
 		ocr_interval_sec=_get_float(
 			"OCR_INTERVAL_SEC", "3.0", minimum=0.0

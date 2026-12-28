@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 
 import cv2
 from fastapi import FastAPI, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from config import load_config
 from detector import Detector
+from frame_store import FrameStore
 from publisher import Publisher
 from tracker import Tracker
 
@@ -19,6 +20,7 @@ class PipelineState:
 		self.last_frame_jpeg = None
 		self.last_frame_ts = 0.0
 		self.last_error = None
+		self.frames = FrameStore()
 		self.frame_lock = threading.Lock()
 		self.event_history = []
 		self.event_lock = threading.Lock()
@@ -138,6 +140,11 @@ def _capture_loop(state, config):
 				"vehicles": vehicles,
 			}
 
+			# Store before publishing: consumers fetch this frame as soon as they get the event.
+			clean_jpeg = _encode_jpeg(frame)
+			if clean_jpeg:
+				state.frames.add(frame_id, clean_jpeg)
+
 			try:
 				publisher.publish(payload)
 				state.push_event(payload)
@@ -193,12 +200,12 @@ def get_events():
 
 
 @app.get("/snapshot")
-def snapshot(response: Response):
-    frame = state.get_frame()
-    if frame is None:
-        response.status_code = 503
-        return {"error": "no frame available"}
-    return Response(content=frame, media_type="image/jpeg")
+def snapshot(frame_id: int | None = None):
+	"""A frame without drawn boxes: the newest, or the exact one an event refers to."""
+	frame = state.frames.get(frame_id)
+	if frame is None:
+		return JSONResponse({"error": "frame not available"}, status_code=503 if frame_id is None else 404)
+	return Response(content=frame, media_type="image/jpeg")
 
 
 @app.get("/stream")
