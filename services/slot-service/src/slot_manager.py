@@ -1,188 +1,256 @@
+"""Parking slots on the lot map, and which vehicle (seen by which camera) occupies each."""
+
 import json
+import math
+import os
+import re
+import tempfile
 import threading
-from dataclasses import dataclass, field
+import time
 from datetime import datetime, timezone
 
-from shapely import Polygon as ShapelyPolygon
+from shapely import Point, Polygon
 
-from iou import match_vehicle_to_slot
+from mapping import MAX_ABS_M, CameraMap
 
-
-@dataclass
-class SlotDefinition:
-	slot_id: str
-	polygon: list  # list of [x, y] coords
-	label: str = ""
+VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck", "bicycle"}
+NAME = re.compile(r"^[A-Za-z0-9_.-]{1,50}$")
+MAX_SLOTS = 500
 
 
-@dataclass
-class SlotState:
-	slot_id: str
-	status: str = "free"  # "occupied" | "free"
-	track_id: int = -1
-	iou_score: float = 0.0
-	last_updated: str = ""
+def _iso(epoch):
+	return datetime.fromtimestamp(epoch, timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-@dataclass
-class SlotDefinitions:
-	camera_id: str = ""
-	image_width: int = 0
-	image_height: int = 0
-	slots: list = field(default_factory=list)  # list of SlotDefinition dicts
-
-
-def _utc_now():
-	return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+def _slot(raw):
+	"""Validate one slot; return it in storage form with its shapely polygon."""
+	slot_id, label, points = raw.get("slot_id"), raw.get("label", ""), raw.get("polygon")
+	if not isinstance(slot_id, str) or not NAME.match(slot_id):
+		raise ValueError("slot_id must be 1-50 letters, digits, '_', '.' or '-'")
+	if not isinstance(label, str) or len(label) > 100:
+		raise ValueError("label must be text of at most 100 characters")
+	try:
+		polygon = [[float(x), float(y)] for x, y in points]
+	except (TypeError, ValueError) as exc:
+		raise ValueError(f"slot {slot_id}: polygon must be a list of [x, y] pairs") from exc
+	if not 3 <= len(polygon) <= 50 or not all(math.isfinite(v) and abs(v) <= MAX_ABS_M for p in polygon for v in p):
+		raise ValueError(f"slot {slot_id}: polygon needs 3-50 finite points within {MAX_ABS_M} m")
+	shape = Polygon(polygon)
+	if not shape.is_valid or shape.area < 0.01:
+		raise ValueError(f"slot {slot_id}: polygon crosses itself or has no area")
+	return {"slot_id": slot_id, "polygon": polygon, "label": label}, shape
 
 
 class SlotManager:
-	def __init__(self, slot_defs_path, iou_threshold, camera_id):
-		self._path = slot_defs_path
-		self._iou_threshold = iou_threshold
-		self._camera_id = camera_id
-		self._lock = threading.Lock()
-
-		self._definitions = SlotDefinitions(camera_id=camera_id)
-		self._polygons = {}  # slot_id -> Shapely Polygon
-		self._states = {}  # slot_id -> SlotState
-
+	def __init__(self, map_path, camera_timeout_sec):
+		self._path = map_path
+		self._camera_timeout = camera_timeout_sec
+		self._lock = threading.RLock()
+		self._cameras = {}  # camera_id -> CameraMap
+		self._slots = {}  # slot_id -> {"slot_id", "polygon", "label"}
+		self._shapes = {}  # slot_id -> shapely Polygon
+		self._states = {}  # slot_id -> {"status", "track_id", "camera_id", "updated"}
+		self._seen = {}  # camera_id -> {"at": epoch, "vehicles": [map dots of the latest frame]}
+		self._plates = {}  # (camera_id, track_id) -> plate text
 		self._load()
+
+	# --- storage -------------------------------------------------------------
 
 	def _load(self):
 		try:
-			with open(self._path, "r", encoding="utf-8") as f:
-				raw = json.load(f)
-			self._definitions = SlotDefinitions(
-				camera_id=raw.get("camera_id", self._camera_id),
-				image_width=raw.get("image_width", 0),
-				image_height=raw.get("image_height", 0),
-				slots=raw.get("slots", []),
-			)
-		except (FileNotFoundError, json.JSONDecodeError):
-			self._definitions = SlotDefinitions(camera_id=self._camera_id)
-			self._save()
-
-		self._rebuild_index()
+			with open(self._path, "r", encoding="utf-8") as handle:
+				raw = json.load(handle)
+		except FileNotFoundError:
+			return
+		except json.JSONDecodeError as exc:
+			# Never replace a damaged map with an empty one: someone spent time drawing it.
+			raise ValueError(f"{self._path} is not valid JSON ({exc}); fix or remove it") from exc
+		for camera in raw.get("cameras", []):
+			self._cameras[camera["camera_id"]] = CameraMap(**camera)
+		for entry in raw.get("slots", []):
+			slot, shape = _slot(entry)
+			self._slots[slot["slot_id"]], self._shapes[slot["slot_id"]] = slot, shape
+			self._states[slot["slot_id"]] = {"status": "free", "track_id": -1, "camera_id": "", "updated": 0}
 
 	def _save(self):
 		raw = {
-			"camera_id": self._definitions.camera_id,
-			"image_width": self._definitions.image_width,
-			"image_height": self._definitions.image_height,
-			"slots": self._definitions.slots,
+			"cameras": [
+				{k: c.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point")}
+				for c in self._cameras.values()
+			],
+			"slots": list(self._slots.values()),
 		}
-		with open(self._path, "w", encoding="utf-8") as f:
-			json.dump(raw, f, indent=2)
+		directory = os.path.dirname(os.path.abspath(self._path))
+		with tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8", suffix=".tmp") as handle:
+			json.dump(raw, handle, indent=2)
+		os.replace(handle.name, self._path)  # a crash mid-write must not leave a half-written map
 
-	def _rebuild_index(self):
-		self._polygons = {}
-		for slot in self._definitions.slots:
-			slot_id = slot["slot_id"]
-			coords = slot["polygon"]
-			self._polygons[slot_id] = ShapelyPolygon(coords)
-			if slot_id not in self._states:
-				self._states[slot_id] = SlotState(slot_id=slot_id)
+	# --- the map -------------------------------------------------------------
 
-	def get_definitions(self):
+	def get_map(self):
 		with self._lock:
-			return {
-				"camera_id": self._definitions.camera_id,
-				"image_width": self._definitions.image_width,
-				"image_height": self._definitions.image_height,
-				"slots": list(self._definitions.slots),
-			}
+			return {"cameras": [c.to_dict() for c in self._cameras.values()], "slots": list(self._slots.values())}
 
-	def update_definitions(self, data):
+	def set_camera(self, camera_id, image_points, map_points, ground_point="bottom"):
+		if not isinstance(camera_id, str) or not NAME.match(camera_id):
+			raise ValueError("camera_id must be 1-50 letters, digits, '_', '.' or '-'")
+		camera = CameraMap(camera_id, image_points, map_points, ground_point)
 		with self._lock:
-			self._definitions = SlotDefinitions(
-				camera_id=data.get("camera_id", self._camera_id),
-				image_width=data.get("image_width", 0),
-				image_height=data.get("image_height", 0),
-				slots=data.get("slots", []),
-			)
-			self._rebuild_index()
+			self._cameras[camera_id] = camera
+			self._seen.pop(camera_id, None)  # old dots were projected with the old calibration
 			self._save()
-		return self.get_definitions()
+		return camera.to_dict()
 
-	def get_states(self):
+	def delete_camera(self, camera_id):
 		with self._lock:
+			if self._cameras.pop(camera_id, None) is not None:
+				self._seen.pop(camera_id, None)
+				self._save()
+
+	def set_slots(self, slots, now=None):
+		"""Replace all slots. Returns the `free` events for occupied slots that were removed."""
+		now = time.time() if now is None else now
+		if not isinstance(slots, list) or len(slots) > MAX_SLOTS:
+			raise ValueError(f"slots must be a list of at most {MAX_SLOTS}")
+		parsed = [_slot(raw) for raw in slots]
+		if len({s["slot_id"] for s, _ in parsed}) != len(parsed):
+			raise ValueError("slot_id values must be unique")
+		with self._lock:
+			changes = [
+				self._free(slot_id, state, now)
+				for slot_id, state in self._states.items()
+				if state["status"] == "occupied" and slot_id not in {s["slot_id"] for s, _ in parsed}
+			]
+			self._slots = {s["slot_id"]: s for s, _ in parsed}
+			self._shapes = {s["slot_id"]: shape for s, shape in parsed}
+			self._states = {
+				slot_id: self._states.get(slot_id) or {"status": "free", "track_id": -1, "camera_id": "", "updated": 0}
+				for slot_id in self._slots
+			}
+			self._save()
+		return changes
+
+	# --- live state ----------------------------------------------------------
+
+	def _stale(self, camera_id, now):
+		seen = self._seen.get(camera_id)
+		return seen is None or now - seen["at"] > self._camera_timeout
+
+	def _event(self, slot_id, state, status, now):
+		return {
+			"event_id": "",
+			"timestamp": _iso(now),
+			"camera_id": state["camera_id"],
+			"slot_id": slot_id,
+			"status": status,
+			"track_id": state["track_id"],
+			"iou_score": 1.0 if status == "occupied" else 0.0,
+		}
+
+	def _free(self, slot_id, state, now):
+		event = self._event(slot_id, state, "free", now)  # names the vehicle that left
+		state.update(status="free", track_id=-1, camera_id="", updated=now)
+		return event
+
+	def _occupy(self, slot_id, state, camera_id, track_id, now):
+		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now)
+		return self._event(slot_id, state, "occupied", now)
+
+	def process_vehicles(self, vehicles, camera_id, now=None):
+		"""Feed one camera frame; return the slot changes it caused."""
+		now = time.time() if now is None else now
+		with self._lock:
+			camera = self._cameras.get(camera_id)
+			if camera is None:
+				return []
+			dots = []
+			for vehicle in vehicles:
+				if vehicle["class"] not in VEHICLE_CLASSES:
+					continue
+				point = camera.project(*camera.ground_point_of(vehicle["bbox"]))
+				if point is not None:
+					dots.append({"track_id": vehicle["track_id"], "class": vehicle["class"], "x": point[0], "y": point[1]})
+			self._seen[camera_id] = {"at": now, "vehicles": dots}
+			in_frame = {v["track_id"] for v in vehicles}
+			# Track ids restart (video loop, restart), so a plate must not outlive its track in this camera.
+			for key in [k for k in self._plates if k[0] == camera_id and k[1] not in in_frame]:
+				del self._plates[key]
+
+			changes = []
+			for slot_id, shape in self._shapes.items():
+				inside = sorted(d["track_id"] for d in dots if shape.covers(Point(d["x"], d["y"])))
+				state = self._states[slot_id]
+				if state["status"] == "free":
+					if inside:
+						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
+				elif state["camera_id"] == camera_id:
+					if not inside:
+						changes.append(self._free(slot_id, state, now))
+					elif state["track_id"] not in inside:
+						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
+				elif inside and self._stale(state["camera_id"], now):
+					changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
+			return changes
+
+	def outside_slots(self, camera_id):
+		"""Map points of the latest frame's vehicles that are in no slot."""
+		with self._lock:
+			dots = self._seen.get(camera_id, {}).get("vehicles", [])
 			return [
-				{
-					"slot_id": s.slot_id,
-					"status": s.status,
-					"track_id": s.track_id,
-					"iou_score": s.iou_score,
-					"last_updated": s.last_updated,
-				}
-				for s in self._states.values()
+				(d["x"], d["y"]) for d in dots
+				if not any(shape.covers(Point(d["x"], d["y"])) for shape in self._shapes.values())
 			]
 
-	def get_state(self, slot_id):
+	def note_plate(self, camera_id, track_id, plate):
 		with self._lock:
-			s = self._states.get(slot_id)
-			if not s:
-				return None
-			return {
-				"slot_id": s.slot_id,
-				"status": s.status,
-				"track_id": s.track_id,
-				"iou_score": s.iou_score,
-				"last_updated": s.last_updated,
-			}
+			self._plates[(camera_id, track_id)] = plate
 
-	def process_vehicles(self, vehicles, camera_id):
-		changes = []
-		now = _utc_now()
+	def _public_state(self, slot_id, state, now):
+		plate = self._plates.get((state["camera_id"], state["track_id"]), "")
+		return {
+			"slot_id": slot_id,
+			"status": state["status"],
+			"track_id": state["track_id"],
+			"camera_id": state["camera_id"],
+			"plate": plate,
+			"stale": state["status"] == "occupied" and self._stale(state["camera_id"], now),
+			"last_updated": _iso(state["updated"]) if state["updated"] else "",
+		}
 
+	def get_state(self, slot_id, now=None):
+		now = time.time() if now is None else now
 		with self._lock:
-			matched = set()
+			state = self._states.get(slot_id)
+			return self._public_state(slot_id, state, now) if state else None
 
-			for vehicle in vehicles:
-				track_id = vehicle["track_id"]
-				bbox = vehicle["bbox"]
-				best_slot = None
-				best_iou = 0.0
+	def get_states(self, now=None):
+		now = time.time() if now is None else now
+		with self._lock:
+			return [self._public_state(slot_id, state, now) for slot_id, state in self._states.items()]
 
-				for slot_id, polygon in self._polygons.items():
-					iou = match_vehicle_to_slot(bbox, polygon)
-					if iou > best_iou:
-						best_iou = iou
-						best_slot = slot_id
-
-				if best_slot and best_iou >= self._iou_threshold:
-					matched.add(best_slot)
-					state = self._states[best_slot]
-					if state.status != "occupied" or state.track_id != track_id:
-						state.status = "occupied"
-						state.track_id = track_id
-						state.iou_score = round(best_iou, 4)
-						state.last_updated = now
-						changes.append({
-							"event_id": "",
-							"timestamp": now,
-							"camera_id": camera_id,
-							"slot_id": best_slot,
-							"status": "occupied",
-							"track_id": track_id,
-							"iou_score": round(best_iou, 4),
-						})
-
-			for slot_id, state in self._states.items():
-				if slot_id not in matched and state.status == "occupied":
-					left_track_id = state.track_id
-					state.status = "free"
-					state.track_id = -1
-					state.iou_score = 0.0
-					state.last_updated = now
-					changes.append({
-						"event_id": "",
-						"timestamp": now,
-						"camera_id": camera_id,
-						"slot_id": slot_id,
-						"status": "free",
-						"track_id": left_track_id,
-						"iou_score": 0.0,
-					})
-
-		return changes
+	def live(self, now=None):
+		"""What the map page shows: cameras, vehicle dots from live cameras, slot states."""
+		now = time.time() if now is None else now
+		with self._lock:
+			cameras, vehicles = [], []
+			for camera_id in self._cameras:
+				seen = self._seen.get(camera_id)
+				cameras.append({
+					"camera_id": camera_id,
+					"active": not self._stale(camera_id, now),
+					"age_sec": None if seen is None else round(now - seen["at"], 1),
+				})
+				if seen is None or self._stale(camera_id, now):
+					continue
+				for dot in seen["vehicles"]:
+					plate = self._plates.get((camera_id, dot["track_id"]), "")
+					vehicles.append({**dot, "camera_id": camera_id, "plate": plate, "_at": seen["at"]})
+			# The same plate on two cameras is one car: show its latest sighting.
+			newest = {}
+			for dot in vehicles:
+				if dot["plate"] and dot["_at"] >= newest.get(dot["plate"], -1):
+					newest[dot["plate"]] = dot["_at"]
+			vehicles = [d for d in vehicles if not d["plate"] or newest[d["plate"]] == d["_at"]]
+			for dot in vehicles:
+				del dot["_at"]
+			return {"cameras": cameras, "vehicles": vehicles, "slots": self.get_states(now)}

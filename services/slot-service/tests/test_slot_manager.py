@@ -3,6 +3,7 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
 
@@ -11,54 +12,166 @@ sys.path.append(str(SRC_DIR))
 
 from slot_manager import SlotManager
 
-
-SLOT = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}
-
-
-def make_manager(tmp_path):
-    path = tmp_path / "slot_defs.json"
-    path.write_text(json.dumps({"camera_id": "cam", "slots": [SLOT]}), encoding="utf-8")
-    return SlotManager(str(path), iou_threshold=0.3, camera_id="cam")
-
-
-def car(track_id, bbox=(0, 0, 10, 10)):
-    return {"track_id": track_id, "bbox": list(bbox)}
+SLOT_A = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": ""}
+SLOT_B = {"slot_id": "B1", "polygon": [[20, 0], [30, 0], [30, 10], [20, 10]], "label": ""}
+# Identity-like calibration: one pixel is one decimetre, so pixel (50, 50) is map point (5, 5).
+CAMERA_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10]]}
+# The same ground seen shifted: pixel (50, 50) is map point (25, 5), inside slot B1.
+CAMERA_B_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100]], "map_points": [[20, 0], [30, 0], [30, 10], [20, 10]]}
+SCHEMA = Path(__file__).resolve().parents[3] / "shared/events/slot.updated.v1.json"
 
 
-def test_occupy_is_reported_once(tmp_path):
-    manager = make_manager(tmp_path)
-    [change] = manager.process_vehicles([car(7)], "cam")
-    assert (change["slot_id"], change["status"], change["track_id"]) == ("A1", "occupied", 7)
-    assert manager.process_vehicles([car(7)], "cam") == []
+def make_manager(tmp_path, slots=(SLOT_A, SLOT_B)):
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10)
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	manager.set_camera("cam_b", **CAMERA_B_POINTS)
+	manager.set_slots(list(slots), now=0)
+	return manager
 
 
-def test_low_overlap_does_not_occupy(tmp_path):
-    manager = make_manager(tmp_path)
-    assert manager.process_vehicles([car(7, (9, 9, 30, 30))], "cam") == []
+def car(track_id, x=50, y=50, cls="car"):
+	return {"track_id": track_id, "class": cls, "bbox": [x - 5, y - 10, x + 5, y]}
 
 
-def test_free_when_vehicle_leaves(tmp_path):
-    manager = make_manager(tmp_path)
-    manager.process_vehicles([car(7)], "cam")
-    [change] = manager.process_vehicles([], "cam")
-    assert (change["slot_id"], change["status"]) == ("A1", "free")
-    assert manager.get_state("A1")["track_id"] == -1
-    assert manager.process_vehicles([], "cam") == []
+def statuses(changes):
+	return [(c["slot_id"], c["status"], c["track_id"], c["camera_id"]) for c in changes]
 
 
-def test_changes_match_published_schema(tmp_path):
-    schema_path = Path(__file__).resolve().parents[3] / "shared/events/slot.updated.v1.json"
-    validator = Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8")))
-    manager = make_manager(tmp_path)
-    changes = manager.process_vehicles([car(7)], "cam") + manager.process_vehicles([], "cam")
-    for change in changes:
-        validator.validate({**change, "event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818"})
-    assert changes[1]["track_id"] == 7  # the free event names the vehicle that left
+def test_occupy_is_reported_once_and_free_names_the_departed_vehicle(tmp_path):
+	manager = make_manager(tmp_path)
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=1)) == [("A1", "occupied", 7, "cam_a")]
+	assert manager.process_vehicles([car(7)], "cam_a", now=2) == []
+	assert statuses(manager.process_vehicles([], "cam_a", now=3)) == [("A1", "free", 7, "cam_a")]
+	assert manager.process_vehicles([], "cam_a", now=4) == []
 
 
-def test_update_definitions_does_not_deadlock(tmp_path):
-    manager = make_manager(tmp_path)
-    worker = threading.Thread(target=manager.update_definitions, args=({"slots": [SLOT]},), daemon=True)
-    worker.start()
-    worker.join(timeout=2)
-    assert not worker.is_alive()
+def test_events_match_the_published_schema(tmp_path):
+	validator = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
+	manager = make_manager(tmp_path)
+	changes = manager.process_vehicles([car(7)], "cam_a", now=1) + manager.process_vehicles([], "cam_a", now=2)
+	assert len(changes) == 2
+	for change in changes:
+		validator.validate({**change, "event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818"})
+
+
+def test_event_time_is_the_frames_time(tmp_path):
+	manager = make_manager(tmp_path)
+	[change] = manager.process_vehicles([car(7)], "cam_a", now=1767225600)
+	assert change["timestamp"] == "2026-01-01T00:00:00Z"
+
+
+def test_people_and_other_objects_do_not_occupy_slots(tmp_path):
+	manager = make_manager(tmp_path)
+	assert manager.process_vehicles([car(1, cls="person"), car(2, cls="dog")], "cam_a", now=1) == []
+
+
+def test_another_camera_cannot_free_a_slot(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	# cam_b's frame is empty; its view of A1 (none) says nothing about the car cam_a sees.
+	assert manager.process_vehicles([], "cam_b", now=2) == []
+	assert manager.get_state("A1")["status"] == "occupied"
+
+
+def test_still_in_the_slot_keeps_the_same_occupant(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	assert manager.process_vehicles([car(7), car(9, x=60, y=60)], "cam_a", now=2) == []
+	assert manager.get_state("A1")["track_id"] == 7
+
+
+def test_tracker_id_switch_is_reported_as_a_new_occupant(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	assert statuses(manager.process_vehicles([car(8)], "cam_a", now=2)) == [("A1", "occupied", 8, "cam_a")]
+
+
+def test_unknown_camera_is_ignored(tmp_path):
+	assert make_manager(tmp_path).process_vehicles([car(7)], "cam_zzz", now=1) == []
+
+
+def test_silent_camera_keeps_its_slot_but_is_marked_stale(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	assert manager.get_state("A1", now=5)["stale"] is False
+	state = manager.get_state("A1", now=100)
+	assert (state["status"], state["stale"]) == ("occupied", True)
+	assert manager.live(now=100)["vehicles"] == []
+
+
+def test_another_camera_takes_over_a_stale_slot(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	# cam_b's pixel (50, 50) is inside B1, so use a camera that sees A1 instead.
+	manager.set_camera("cam_c", **CAMERA_POINTS)
+	assert statuses(manager.process_vehicles([car(3)], "cam_c", now=100)) == [("A1", "occupied", 3, "cam_c")]
+
+
+def test_deleting_an_occupied_slot_frees_it_first(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	assert statuses(manager.set_slots([SLOT_B], now=2)) == [("A1", "free", 7, "cam_a")]
+	assert manager.get_state("A1") is None
+
+
+def test_map_survives_restart_and_corrupt_file_is_not_overwritten(tmp_path):
+	make_manager(tmp_path)
+	again = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10)
+	assert [s["slot_id"] for s in again.get_map()["slots"]] == ["A1", "B1"]
+	assert [c["camera_id"] for c in again.get_map()["cameras"]] == ["cam_a", "cam_b"]
+	(tmp_path / "map.json").write_text("{not json", encoding="utf-8")
+	with pytest.raises(ValueError):
+		SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10)
+	assert (tmp_path / "map.json").read_text(encoding="utf-8") == "{not json"
+
+
+def test_bad_slots_are_rejected(tmp_path):
+	manager = make_manager(tmp_path)
+	for bad in (
+		[{"slot_id": "", "polygon": SLOT_A["polygon"]}],
+		[{"slot_id": "x", "polygon": [[0, 0], [1, 1]]}],
+		[{"slot_id": "x", "polygon": [[0, 0], [1, 1], [2, 2]]}],  # no area
+		[{"slot_id": "x", "polygon": [[0, 0], [10, 10], [10, 0], [0, 10]]}],  # bow tie
+		[{"slot_id": "x", "polygon": [[0, 0], [float("nan"), 1], [2, 5]]}],
+		[SLOT_A, SLOT_A],
+	):
+		with pytest.raises(ValueError):
+			manager.set_slots(bad, now=0)
+	assert len(manager.get_map()["slots"]) == 2
+
+
+def test_saving_the_map_while_frames_arrive_does_not_deadlock(tmp_path):
+	manager = make_manager(tmp_path)
+	worker = threading.Thread(target=lambda: manager.set_slots([SLOT_A], now=1), daemon=True)
+	worker.start()
+	worker.join(timeout=2)
+	assert not worker.is_alive()
+
+
+def test_plate_labels_the_occupant_but_never_changes_slot_state(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.note_plate("cam_a", 7, "ABC1234")
+	assert manager.get_state("A1")["plate"] == "ABC1234"
+	manager.note_plate("cam_a", 7, "ABC1284")  # a misread
+	assert manager.process_vehicles([car(7)], "cam_a", now=2) == []
+	assert manager.get_state("A1")["status"] == "occupied"
+
+
+def test_plate_is_forgotten_when_its_track_leaves_the_camera(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.note_plate("cam_a", 7, "ABC1234")
+	manager.process_vehicles([], "cam_a", now=2)
+	manager.process_vehicles([car(7, x=500, y=500)], "cam_a", now=3)  # a different car reusing id 7
+	assert manager.live(now=3)["vehicles"][0]["plate"] == ""
+
+
+def test_same_plate_on_two_cameras_is_one_car_at_its_latest_sighting(tmp_path):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.note_plate("cam_a", 7, "ABC1234")
+	manager.process_vehicles([car(3)], "cam_b", now=4)
+	manager.note_plate("cam_b", 3, "ABC1234")
+	[dot] = [v for v in manager.live(now=5)["vehicles"] if v["plate"] == "ABC1234"]
+	assert dot["camera_id"] == "cam_b"
