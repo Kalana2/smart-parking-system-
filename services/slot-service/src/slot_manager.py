@@ -13,10 +13,11 @@ from datetime import datetime, timezone
 
 from shapely import Point, Polygon
 
+from background import map_bounds
 from mapping import MAX_ABS_M, CameraMap
 
 VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck", "bicycle"}
-NAME = re.compile(r"^[A-Za-z0-9_.-]{1,50}$")
+NAME = re.compile(r"[A-Za-z0-9_.-]{1,50}")
 MAX_SLOTS = 500
 
 
@@ -33,10 +34,14 @@ def _slot(raw):
 	if not isinstance(raw, dict):
 		raise ValueError("each slot must be an object")
 	slot_id, label, points = raw.get("slot_id"), raw.get("label", ""), raw.get("polygon")
-	if not isinstance(slot_id, str) or not NAME.match(slot_id):
+	if not isinstance(slot_id, str) or not NAME.fullmatch(slot_id):
 		raise ValueError("slot_id must be 1-50 letters, digits, '_', '.' or '-'")
 	if not isinstance(label, str) or len(label) > 100:
 		raise ValueError("label must be text of at most 100 characters")
+	try:
+		label.encode("utf-8")  # a lone surrogate cannot be stored or sent
+	except UnicodeEncodeError as exc:
+		raise ValueError("label contains characters that cannot be stored") from exc
 	try:
 		polygon = [[float(x), float(y)] for x, y in points]
 	except (TypeError, ValueError) as exc:
@@ -84,13 +89,19 @@ class SlotManager:
 			self._slots[slot["slot_id"]], self._shapes[slot["slot_id"]] = slot, shape
 			self._states[slot["slot_id"]] = _new_state()
 
-	def _save(self):
+	def _write(self, cameras, slots):
+		"""Check that the map is sane, then save it. Raises before anything has changed in memory."""
+		map_bounds({"cameras": [{"map_points": c.map_points} for c in cameras.values()], "slots": list(slots.values())})
 		raw = {
 			"cameras": [
-				{k: c.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")}
-				for c in self._cameras.values()
+				{
+					"camera_id": c.camera_id, "image_points": c.image_points, "map_points": c.map_points,
+					"ground_point": c.ground_point, "image_width": c.image_width, "image_height": c.image_height,
+					"distortion": c.distortion,  # unrounded: a rounded value could fail the check on reload
+				}
+				for c in cameras.values()
 			],
-			"slots": list(self._slots.values()),
+			"slots": list(slots.values()),
 		}
 		directory = os.path.dirname(os.path.abspath(self._path))
 		with tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8", suffix=".tmp") as handle:
@@ -104,20 +115,36 @@ class SlotManager:
 			return {"cameras": [c.to_dict() for c in self._cameras.values()], "slots": list(self._slots.values())}
 
 	def set_camera(self, camera_id, image_points, map_points, ground_point="bottom", image_width=0, image_height=0, distortion=None):
-		if not isinstance(camera_id, str) or not NAME.match(camera_id):
+		if not isinstance(camera_id, str) or not NAME.fullmatch(camera_id):
 			raise ValueError("camera_id must be 1-50 letters, digits, '_', '.' or '-'")
 		camera = CameraMap(camera_id, image_points, map_points, ground_point, image_width, image_height, distortion)
 		with self._lock:
+			self._write({**self._cameras, camera_id: camera}, self._slots)
 			self._cameras[camera_id] = camera
-			self._seen.pop(camera_id, None)  # old dots were projected with the old calibration
-			self._save()
+			self._forget_camera(camera_id)  # old dots were projected with the old calibration
 		return camera.to_dict()
 
-	def delete_camera(self, camera_id):
+	def _forget_camera(self, camera_id):
+		self._seen.pop(camera_id, None)
+		for table in (self._history, self._plates):
+			for key in [k for k in table if k[0] == camera_id]:
+				del table[key]
+
+	def delete_camera(self, camera_id, now=None):
+		"""Remove a camera. Returns the `free` events for slots it was holding occupied."""
+		now = time.time() if now is None else now
 		with self._lock:
-			if self._cameras.pop(camera_id, None) is not None:
-				self._seen.pop(camera_id, None)
-				self._save()
+			if camera_id not in self._cameras:
+				return []
+			remaining = {k: v for k, v in self._cameras.items() if k != camera_id}
+			self._write(remaining, self._slots)
+			self._cameras = remaining
+			self._forget_camera(camera_id)
+			return [
+				self._free(slot_id, state, now)
+				for slot_id, state in self._states.items()
+				if state["status"] == "occupied" and state["camera_id"] == camera_id
+			]
 
 	def set_slots(self, slots, now=None):
 		"""Replace all slots. Returns the `free` events for occupied slots that were removed."""
@@ -127,19 +154,17 @@ class SlotManager:
 		parsed = [_slot(raw) for raw in slots]
 		if len({s["slot_id"] for s, _ in parsed}) != len(parsed):
 			raise ValueError("slot_id values must be unique")
+		new_slots = {s["slot_id"]: s for s, _ in parsed}
 		with self._lock:
+			self._write(self._cameras, new_slots)
 			changes = [
 				self._free(slot_id, state, now)
 				for slot_id, state in self._states.items()
-				if state["status"] == "occupied" and slot_id not in {s["slot_id"] for s, _ in parsed}
+				if state["status"] == "occupied" and slot_id not in new_slots
 			]
-			self._slots = {s["slot_id"]: s for s, _ in parsed}
+			self._slots = new_slots
 			self._shapes = {s["slot_id"]: shape for s, shape in parsed}
-			self._states = {
-				slot_id: self._states.get(slot_id) or _new_state()
-				for slot_id in self._slots
-			}
-			self._save()
+			self._states = {slot_id: self._states.get(slot_id) or _new_state() for slot_id in self._slots}
 		return changes
 
 	# --- live state ----------------------------------------------------------
@@ -231,6 +256,8 @@ class SlotManager:
 
 	def note_plate(self, camera_id, track_id, plate):
 		with self._lock:
+			if camera_id not in self._cameras:
+				return  # nothing will ever clear it
 			self._plates[(camera_id, track_id)] = plate
 
 	def _public_state(self, slot_id, state, now):

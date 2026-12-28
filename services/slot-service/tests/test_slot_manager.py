@@ -240,3 +240,41 @@ def test_camera_calibration_survives_a_restart(tmp_path):
 	again = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10).get_map()["cameras"][0]
 	assert again["distortion"] == saved["distortion"] != 0
 	assert again["point_errors_m"] == saved["point_errors_m"]
+
+
+def test_a_failed_save_changes_nothing_in_memory(tmp_path, monkeypatch):
+	manager = make_manager(tmp_path)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+
+	def broken(*args, **kwargs):
+		raise OSError(28, "No space left on device")
+
+	monkeypatch.setattr(manager, "_write", broken)
+	with pytest.raises(OSError):
+		manager.set_slots([], now=2)
+	with pytest.raises(OSError):
+		manager.set_camera("cam_c", **CAMERA_POINTS)
+	assert [s["slot_id"] for s in manager.get_map()["slots"]] == ["A1", "B1"]
+	assert [c["camera_id"] for c in manager.get_map()["cameras"]] == ["cam_a", "cam_b"]
+	assert manager.get_state("A1")["status"] == "occupied"  # the car is still there for the next frame
+
+
+def test_a_map_wider_than_the_limit_is_refused_before_anything_changes(tmp_path):
+	manager = make_manager(tmp_path)
+	with pytest.raises(ValueError, match="larger"):
+		manager.set_slots([SLOT_A, {"slot_id": "W", "polygon": [[0, 0], [500, 0], [500, 5], [0, 5]]}], now=1)
+	assert len(manager.get_map()["slots"]) == 2
+	spread = {"image_points": CAMERA_POINTS["image_points"], "map_points": [[x * 40, y * 40] for x, y in CAMERA_POINTS["map_points"]]}
+	with pytest.raises(ValueError, match="larger"):
+		manager.set_camera("cam_far", **spread)
+	assert "cam_far" not in [c["camera_id"] for c in manager.get_map()["cameras"]]
+
+
+def test_ids_and_labels_must_be_clean_text(tmp_path):
+	manager = make_manager(tmp_path)
+	for bad in (
+		{"slot_id": "A\n", "polygon": SLOT_A["polygon"]},
+		{"slot_id": "x", "label": "\ud800", "polygon": SLOT_A["polygon"]},
+	):
+		with pytest.raises(ValueError):
+			manager.set_slots([bad], now=1)

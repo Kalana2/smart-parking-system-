@@ -9,6 +9,7 @@ MAX_ABS_M = 1000.0  # no real lot is larger; also guards against typos
 MIN_POINTS = 6  # with 4, the fit is exact and a wrong click cannot be noticed
 MAX_ERROR_M = 0.5  # a point this far off, predicted from all the others, is a wrong click
 MAX_DISTORTION = 0.5
+MAX_PICTURE_PX = 10000
 FIT_DISTORTION_MIN_POINTS = 8  # 9 unknowns (8 for the view, 1 for the lens) need spare points
 NOTICEABLE_BEND_M = 0.005  # below this residual there is nothing for a lens term to explain
 LENS_MUST_HELP = 0.6  # use the lens term only if it cuts the residual to this fraction or less
@@ -18,7 +19,7 @@ GROUND_POINTS = ("bottom", "center")
 def _points(raw, name):
 	try:
 		array = np.array(raw, dtype=np.float64)
-	except (TypeError, ValueError) as exc:
+	except (TypeError, ValueError, OverflowError) as exc:
 		raise ValueError(f"{name} must be a list of [x, y] pairs") from exc
 	if array.ndim != 2 or array.shape[1] != 2 or len(array) > 50:
 		raise ValueError(f"{name} must be at most 50 [x, y] pairs")
@@ -27,12 +28,22 @@ def _points(raw, name):
 	return array
 
 
+def _picture_size(value, name):
+	try:
+		size = int(value or 0)
+	except (TypeError, ValueError, OverflowError) as exc:
+		raise ValueError(f"{name} must be a whole number of pixels") from exc
+	if not 0 <= size <= MAX_PICTURE_PX:
+		raise ValueError(f"{name} must be between 1 and {MAX_PICTURE_PX} pixels")
+	return size
+
+
 def _has_duplicates(points, resolution):
 	return len({tuple(np.round(p / resolution)) for p in points}) != len(points)
 
 
 def _undistort(points, k1, centre, half_diagonal):
-	"""One-term radial lens model: negative k1 straightens barrel distortion (lines bowing outwards)."""
+	"""One-term radial lens model: positive k1 straightens barrel distortion (lines bowing outwards)."""
 	q = (points - centre) / half_diagonal
 	return centre + half_diagonal * q * (1 + k1 * (q * q).sum(axis=-1, keepdims=True))
 
@@ -99,13 +110,18 @@ class CameraMap:
 		self.image_points = image.tolist()
 		self.map_points = ground.tolist()
 		self.ground_point = ground_point
-		self.image_width, self.image_height = int(image_width or 0), int(image_height or 0)
+		self.image_width, self.image_height = _picture_size(image_width, "image_width"), _picture_size(image_height, "image_height")
+		if bool(self.image_width) != bool(self.image_height):
+			raise ValueError("give both image_width and image_height, or neither")
 		known_size = self.image_width > 0 and self.image_height > 0
 		self._centre = np.array([self.image_width / 2, self.image_height / 2]) if known_size else np.zeros(2)
 		self._half_diagonal = math.hypot(self.image_width, self.image_height) / 2 if known_size else 1.0
 
 		if distortion is not None:
-			distortion = float(distortion)
+			try:
+				distortion = float(distortion)
+			except (TypeError, ValueError, OverflowError) as exc:
+				raise ValueError("distortion must be a number") from exc
 			if not math.isfinite(distortion) or abs(distortion) > MAX_DISTORTION or (distortion and not known_size):
 				raise ValueError(f"distortion must be within +-{MAX_DISTORTION} and needs the picture size")
 			self.distortion = distortion
@@ -163,7 +179,7 @@ class CameraMap:
 		target = np.where(finite[:, None], undistorted, 0.0)
 		in_front = finite & (_apply(self.matrix, target)[1] * self.w_sign > 1e-3)
 		pixels = target.copy()
-		for _ in range(10):  # invert the lens model: find d with undistort(d) == target
+		for _ in range(40):  # invert the lens model: find d with undistort(d) == target
 			q = (pixels - self._centre) / self._half_diagonal
 			pixels = self._centre + (target - self._centre) / (1 + self.distortion * (q * q).sum(axis=1, keepdims=True))
 		return pixels, in_front

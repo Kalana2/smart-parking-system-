@@ -114,3 +114,43 @@ def test_background_resizes_a_picture_taken_at_another_size(api, monkeypatch):
 	small = cv2.imencode(".jpg", np.full((90, 160, 3), 200, np.uint8))[1].tobytes()  # a quarter-size snapshot
 	monkeypatch.setattr(main.httpx, "get", lambda url, **kw: SimpleNamespace(status_code=200, content=small))
 	assert api.client.get("/api/map/background.png").status_code == 200
+
+
+TRIANGLE = [[0, 0], [5, 0], [5, 5]]
+
+
+def test_a_far_off_corner_is_refused_and_the_map_stays_readable(api):
+	api.client.put("/api/map/cameras/cam", json=CAM)
+	api.client.put("/api/map/slots", json={"slots": [SLOT]})
+	wide = {"slot_id": "W", "polygon": [[0, 0], [500, 0], [500, 5], [0, 5]]}
+	assert api.client.put("/api/map/slots", json={"slots": [SLOT, wide]}).status_code == 422
+	assert api.client.get("/api/map").status_code == 200
+	assert [s["slot_id"] for s in api.client.get("/api/map").json()["slots"]] == ["A1"]
+	far = {**CAM, "map_points": [[x * 40, y * 40] for x, y in CAM["map_points"]]}
+	assert api.client.put("/api/map/cameras/cam", json=far).status_code == 422
+	assert api.client.get("/api/map").status_code == 200
+
+
+def test_text_that_cannot_be_stored_is_a_422(api):
+	raw = r'{"slots": [{"slot_id": "A1", "label": "\ud800", "polygon": [[0, 0], [5, 0], [5, 5]]}]}'  # JSON escape of a lone surrogate
+	resp = api.client.put("/api/map/slots", content=raw, headers={"Content-Type": "application/json"})
+	assert resp.status_code == 422
+	assert api.client.get("/api/map").status_code == 200
+
+
+def test_bad_bodies_are_a_422_that_can_be_sent(api):
+	for raw in ("[NaN]", "NaN", '"\\ud800"', '{"slots": NaN}', "null"):
+		for url, method in (("/api/map/slots", api.client.put), ("/api/map/cameras/cam", api.client.put)):
+			resp = method(url, content=raw, headers={"Content-Type": "application/json"})
+			assert resp.status_code == 422, (raw, url, resp.status_code)
+
+
+def test_numbers_too_big_or_picture_sizes_that_make_no_sense_are_a_422(api):
+	for key, value in (("image_width", 1e999), ("image_width", 10**400), ("distortion", 10**400)):
+		body = {**CAM, "image_width": 640, "image_height": 360, key: value}
+		resp = api.client.put("/api/map/cameras/cam", content=__import__("json").dumps(body), headers={"Content-Type": "application/json"})
+		assert resp.status_code == 422, (key, resp.status_code)
+	for width, height in ((-5, 100), (100000, 100000), (640, 0), (0, 360)):
+		resp = api.client.put("/api/map/cameras/cam", json={**CAM, "image_width": width, "image_height": height})
+		assert resp.status_code == 422, (width, height)
+	assert api.client.get("/api/map").json()["cameras"] == []

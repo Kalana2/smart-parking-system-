@@ -6,7 +6,8 @@ import cv2
 import httpx
 import numpy as np
 from fastapi import FastAPI, HTTPException, Response
-from fastapi.responses import HTMLResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
 from shapely import Polygon
 
 from background import map_bounds, pixels_per_metre, render_background
@@ -18,7 +19,7 @@ from slot_learner import SlotLearner
 from slot_manager import SlotManager
 
 CAMERA_FIELDS = ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")
-INPUT_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
+INPUT_ERRORS = (ValueError, TypeError, KeyError, AttributeError, OverflowError)
 
 
 class AppState:
@@ -48,6 +49,11 @@ def create_app(config, publisher, start_consumer=True):
 	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
 	app.state.manager, app.state.learner = manager, learner
+
+	@app.exception_handler(RequestValidationError)
+	async def bad_body(request, exc):
+		# The default answer echoes the input back, which cannot be sent if it holds NaN or a lone surrogate.
+		return JSONResponse({"detail": "the request body is not valid"}, status_code=422)
 
 	def invalid(exc):
 		return HTTPException(status_code=422, detail=str(exc))

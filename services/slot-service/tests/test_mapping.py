@@ -122,3 +122,19 @@ def test_ground_to_pixel_is_the_inverse_of_pixel_to_ground():
 	for p, g in zip(pixels, ground):
 		assert p == pytest.approx(to_pixel(g, -0.12), abs=0.3)
 		assert camera.project(*p) == pytest.approx(g, abs=0.02)
+
+
+def test_lens_bend_of_either_sign_is_found_and_corrected():
+	rng = random.Random(3)
+	probes = [[rng.uniform(1, 9), rng.uniform(1, 14)] for _ in range(30)]
+	for k1 in (0.15, -0.25):
+		camera = make(k1=k1)
+		worst = max(math.dist(camera.project(*to_pixel(p, k1)), p) for p in probes)
+		assert camera.distortion == pytest.approx(k1, abs=0.03), k1
+		assert worst < 0.08, (k1, worst)
+
+
+def test_picture_size_must_make_sense():
+	for width, height in ((-5, 100), (640, 0), (0, 360), (100000, 100000), (1e999, 360), (10**400, 360)):
+		with pytest.raises(ValueError):
+			make(image_width=width, image_height=height)
