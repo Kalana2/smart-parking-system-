@@ -214,8 +214,18 @@ services:
       <<: *common-environment
       PORT: 3001
       NODE_ENV: production
+      EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/plate.detected.v1.json
+      EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/vehicle.verified.v1.json
+      RESULT_TTL_SEC: ${RESULT_TTL_SEC:-60}
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"  # no login here: the gateway will add it, so keep the registry off the network
+    volumes:
+      - ./shared:/app/shared:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
 
   aggregator-service:
     <<: *app-common
