@@ -185,3 +185,39 @@ def test_a_deleted_slot_does_not_leave_a_clock_behind_for_a_reused_id(tmp_path):
 	learner.slot_used("A1", 0)
 	learner.unused(["B1"], now=10 * DAY)  # A1 is gone from the map
 	assert learner.unused(["A1"], now=40 * DAY) == []  # a new A1: its clock starts now
+
+
+def test_one_car_parked_all_day_with_two_blind_minutes_is_one_visit(tmp_path):
+	learner = make(tmp_path)
+	for t in range(0, 8 * 3600, 10):
+		if 7200 <= t < 7270 or 18000 <= t < 18070:
+			continue  # the camera saw nothing for 70 s, twice
+		learner.observe([(20, 30, "cam:1")], t)
+	assert learner.visit_count() == 1
+	assert learner.suggestions({}, now=8 * 3600) == []
+
+
+def test_a_tracker_that_renumbers_a_parked_car_does_not_split_or_lose_its_stay(tmp_path):
+	for hours, every_sec in ((4, 2400), (4, 120)):
+		learner = SlotLearner(str(tmp_path / f"{every_sec}.json"), 180, 60, 3)
+		for t in range(0, hours * 3600, 5):
+			learner.observe([(20, 30, f"cam:{t // every_sec}")], t)  # a new id every `every_sec`, with no gap between them
+		assert learner.visit_count() == 1, every_sec
+
+
+def test_back_to_back_cars_each_count(tmp_path):
+	learner = make(tmp_path)
+	for car_number in range(20):  # twenty cars, 20 minutes each, two minutes between them
+		start = car_number * 22 * 60
+		for t in range(start, start + 20 * 60, 10):
+			learner.observe([(20, 30, f"cam:{car_number}")], t)
+	assert learner.visit_count() == 20
+
+
+def test_cars_arriving_at_the_same_second_a_stay_ends_are_not_one_stay(tmp_path):
+	learner = make(tmp_path)
+	for t in range(0, 600, 10):  # a car sits for 10 minutes
+		learner.observe([(20, 30, "cam:1")], t)
+	for t in range(600, 640, 5):  # then a different car is there for only 40 s: nothing parked
+		learner.observe([(20, 30, "cam:2"), (21.5, 30, "cam:1")], t)
+	assert learner.visit_count() == 1

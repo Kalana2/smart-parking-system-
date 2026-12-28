@@ -14,7 +14,8 @@ CLUSTER_RADIUS_M = 1.0
 SAVE_EVERY_SEC = 30
 UNUSED_SEC = 30 * 86400
 MAX_VISITS = 5000
-SAME_VISIT_SEC = 1800  # a stay starting near a visit this recent is the same parking seen again, not a new one
+MERGE_GAP_SEC = 90  # a stay starting this soon after a visit was last seen, near it, is the same parking seen again
+HANDOVER_SEC = 10  # a tracker that renumbers a car brings the new id up within this long
 
 
 def _rect(x, y, angle):
@@ -46,6 +47,7 @@ class SlotLearner:
 		self._rejected = []  # [x, y]
 		self._used = {}  # slot_id -> epoch it was last occupied
 		self._dirty = False
+		self._by_id, self._next_id = {}, 0
 		self._last_save = 0.0
 		self._load()
 
@@ -59,8 +61,15 @@ class SlotLearner:
 			raise ValueError(f"{self._path} is not valid JSON ({exc}); fix or remove it") from exc
 		self._stays = raw.get("stays", [])
 		self._visits = raw.get("visits", [])
+		for number, visit in enumerate(self._visits):
+			visit.setdefault("id", number)
+		self._index_visits()
 		self._rejected = raw.get("rejected", [])
 		self._used = raw.get("used", {})
+
+	def _index_visits(self):
+		self._by_id = {v["id"]: v for v in self._visits}
+		self._next_id = max(self._by_id, default=-1) + 1
 
 	def _save(self, now):
 		raw = {"stays": self._stays, "visits": self._visits, "rejected": self._rejected, "used": self._used}
@@ -84,14 +93,24 @@ class SlotLearner:
 		with self._lock:
 			# A stay ends once its vehicle has not been seen for a while.
 			self._stays = [s for s in self._stays if now - s["last"] <= self._vacancy]
+			keys_now = {key for _, _, key in points}
+			used = set()
 			for x, y, key in points:
+				near = lambda s: math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M
 				# Only the same vehicle extends a stay, so cars passing the spot one after another never add up to a parked one.
-				stay = next((s for s in self._stays if s["key"] == key and math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M), None)
+				stay = next((s for s in self._stays if s["key"] == key and near(s)), None)
+				if stay is None:  # unless a tracker has just renumbered the car that was sitting here
+					stay = next((s for s in self._stays if id(s) not in used and s["key"] not in keys_now and now - s["last"] <= HANDOVER_SEC and near(s)), None)
+					if stay is not None:
+						stay["key"] = key
 				if stay is None:
-					self._stays.append({"x": x, "y": y, "key": key, "start": now, "last": now, "counted": False})
+					self._stays.append({"x": x, "y": y, "key": key, "start": now, "last": now, "counted": False, "visit": None})
 					self._changed(now)
 					continue
+				used.add(id(stay))
 				stay["last"] = now
+				if stay.get("visit") is not None and stay["visit"] in self._by_id:
+					self._by_id[stay["visit"]]["t"] = now  # the visit lasts as long as its car is seen
 				if not stay["counted"] and now - stay["start"] >= self._park_min:
 					stay["counted"] = True
 					self._count_visit(stay, now)
@@ -101,11 +120,14 @@ class SlotLearner:
 
 	def _count_visit(self, stay, now):
 		for visit in self._visits:
-			if now - visit["t"] <= SAME_VISIT_SEC and math.dist((visit["x"], visit["y"]), (stay["x"], stay["y"])) <= CLUSTER_RADIUS_M:
-				visit["t"] = now  # the same parking, seen again after a gap or by another camera
+			if stay["start"] - visit["t"] <= MERGE_GAP_SEC and math.dist((visit["x"], visit["y"]), (stay["x"], stay["y"])) <= CLUSTER_RADIUS_M:
+				stay["visit"], visit["t"] = visit["id"], now  # the same parking, seen again after a gap or by another camera
 				return
-		self._visits.append({"x": stay["x"], "y": stay["y"], "t": now})
+		visit = {"id": self._next_id, "x": stay["x"], "y": stay["y"], "t": now}
+		self._visits.append(visit)
 		del self._visits[:-MAX_VISITS]
+		self._index_visits()
+		stay["visit"] = visit["id"]
 
 	def visit_count(self):
 		with self._lock:
@@ -153,6 +175,7 @@ class SlotLearner:
 			self._rejected.append([cluster["x"], cluster["y"]])
 			gone = {id(v) for v in cluster["members"]}
 			self._visits = [v for v in self._visits if id(v) not in gone]
+			self._index_visits()
 			self._changed(self._last_save, urgent=True)
 			return True
 
