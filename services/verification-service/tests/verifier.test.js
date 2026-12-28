@@ -91,6 +91,43 @@ test('a failure to look up or to publish is not remembered, so the retry is anno
   assert.equal(sent.length, 1);
 });
 
+test('a retried event is announced under the same event_id, so consumers can recognise the copy', async () => {
+  const repo = fakeRepository([{ plate_number: 'ABC1234', vehicle_type: 'car' }]);
+  const ids = [];
+  let fail = true;
+  const verifier = createVerifier({ repository: repo, ttlSec: 60, publish: async (p) => { ids.push(p.event_id); if (fail) throw new Error('broker down'); } });
+  await assert.rejects(verifier.handle(plateEvent()));
+  await assert.rejects(verifier.handle(plateEvent()));
+  fail = false;
+  await verifier.handle(plateEvent());
+  assert.equal(ids.length, 3);
+  assert.equal(new Set(ids).size, 1);
+  assert.match(ids[0], /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const other = createVerifier({ repository: repo, ttlSec: 60, publish: async (p) => ids.push(p.event_id) });
+  await other.handle(plateEvent({ event_id: '11111111-1111-4111-8111-111111111111' }));
+  assert.notEqual(ids.at(-1), ids[0]); // a different plate event is a different announcement
+});
+
+test('events for one vehicle that arrive together are handled in order, and announced once', async () => {
+  const repo = fakeRepository([{ plate_number: 'OLD111' }, { plate_number: 'NEW222' }]);
+  const sent = [];
+  const find = repo.findByPlate.bind(repo);
+  repo.findByPlate = async (plate) => { if (plate === 'OLD111') await new Promise((r) => setTimeout(r, 40)); return find(plate); }; // the first lookup is slower
+  const verifier = createVerifier({ repository: repo, ttlSec: 60, publish: async (p) => { sent.push(p.plate_number); } });
+  const same = await Promise.all(Array.from({ length: 10 }, () => verifier.handle(plateEvent({ plate_text: 'OLD 111' }))));
+  assert.deepEqual([same.filter((r) => r === 'published').length, sent.length], [1, 1]);
+  sent.length = 0;
+  await Promise.all([verifier.handle(plateEvent({ track_id: 8, plate_text: 'OLD 111' })), verifier.handle(plateEvent({ track_id: 8, plate_text: 'NEW 222' }))]);
+  assert.deepEqual(sent, ['OLD111', 'NEW222']); // the reading that came first is announced first
+});
+
+test('a registered type outside the allowed list is announced as unknown, not lost', async () => {
+  const { verifier, sent } = setup({ vehicles: [{ plate_number: 'ABC1234', vehicle_type: 'Car' }] }); // written outside the API
+  assert.equal(await verifier.handle(plateEvent()), 'published');
+  assert.deepEqual([sent[0].registered, sent[0].vehicle_type], [true, null]);
+  assert.equal(validators.validatePublish(sent[0]), null);
+});
+
 test('the memory of announced vehicles is bounded', () => {
   let now = 0;
   const cache = new ResultCache({ ttlSec: 60, maxSize: 3, now: () => now });

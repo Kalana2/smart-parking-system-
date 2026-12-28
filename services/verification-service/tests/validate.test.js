@@ -38,6 +38,11 @@ test('an update carries only the fields to change, and never the plate', () => {
   fails(() => parseVehicle({ plate_number: 'XYZ9999' }, { update: true }));
 });
 
+test('a plate with letters from another alphabet is refused instead of being quietly shortened', () => {
+  fails(() => parseVehicle({ plate_number: 'ABÇ1234' }));
+  fails(() => parseVehicle({ plate_number: 'AB/1234' }));
+});
+
 test('list paging is capped and must be whole numbers', () => {
   assert.deepEqual(parseListQuery({}), { limit: 50, offset: 0 });
   assert.deepEqual(parseListQuery({ limit: '100', offset: '20' }), { limit: 100, offset: 20 });

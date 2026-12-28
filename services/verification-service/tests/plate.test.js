@@ -17,10 +17,16 @@ test('too short, too long, empty or not text is not a plate', () => {
 });
 
 test('only plain ASCII letters count: no case-mapping surprises from other alphabets', () => {
-  assert.equal(normalizePlate('ß12'), '12'); // not SS12, which is what upper-casing first would give
-  assert.equal(normalizePlate('ı12'), '12'); // not I12: a dotless i upper-cases to I
+  assert.equal(normalizePlate('ß12'), null); // not SS12 (upper-casing first), and not a quiet "12" either
+  assert.equal(normalizePlate('ı12'), null); // not I12: a dotless i upper-cases to I
+  assert.equal(normalizePlate('ABÇ1234'), null); // dropping the Ç would make it match AB1234, a different car
   assert.equal(normalizePlate('ＡＢ１２'), null); // full-width characters
   assert.equal(normalizePlate('සිංහල'), null);
+});
+
+test('only ordinary separators are ignored; any other character means it is not a plate', () => {
+  for (const ok of ['ABC 1234', 'ABC-1234', 'ABC.1234', 'ABC_1234', ' ABC1234 ']) assert.equal(normalizePlate(ok), 'ABC1234', ok);
+  for (const bad of ['ABC/1234', 'ABC#1234', 'ABC\u00001234', 'ABC?1234', 'ABC\n1234']) assert.equal(normalizePlate(bad), null, JSON.stringify(bad));
 });
 
 test('a huge input is refused without being processed', () => {

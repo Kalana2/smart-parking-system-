@@ -14,11 +14,13 @@ function startMessaging({
   let connected = false;
   let stopped = false;
   let backoff = 1000;
+  let wake;
+  const stopping = new Promise((resolve) => { wake = resolve; }); // lets close() cut a reconnect wait short
 
   async function connectOnce() {
     connection = await amqp.connect({
       protocol: 'amqp', hostname: config.host, port: config.port, username: config.user, password: config.password, heartbeat: 30,
-    });
+    }, { timeout: 10000 }); // a broker that accepts the connection but never answers must not hang the service
     connection.on('error', (err) => log('warn', 'broker connection error', { error: err.message }));
     const closed = new Promise((resolve) => connection.once('close', resolve));
 
@@ -33,9 +35,13 @@ function startMessaging({
     await consumer.assertQueue(config.queue, { durable: true });
     await consumer.bindQueue(config.queue, config.exchange, config.consumeKey);
     await consumer.prefetch(config.prefetch);
-    await consumer.consume(config.queue, (message) => (
-      message ? handleDelivery(consumer, message, onMessage, { log, sleep, retryDelayMs }) : undefined
-    ));
+    await consumer.consume(config.queue, (message) => {
+      if (message) return handleDelivery(consumer, message, onMessage, { log, sleep, retryDelayMs });
+      // null means the broker cancelled this consumer, for instance because the queue was deleted. Nothing would
+      // arrive any more, yet the connection looks fine: start over.
+      log('warn', 'the broker cancelled the consumer: reconnecting');
+      return connection.close().catch(() => {});
+    });
     connected = true;
     backoff = 1000; // only a connection that really worked starts the waiting again from the beginning
     log('info', 'connected to the broker');
@@ -52,7 +58,7 @@ function startMessaging({
       connected = false;
       publishChannel = null;
       if (stopped) break;
-      await sleep(backoff);
+      await Promise.race([sleep(backoff), stopping]);
       backoff = Math.min(backoff * 2, 30000);
     }
   })();
@@ -62,6 +68,7 @@ function startMessaging({
     getPublishChannel: () => publishChannel,
     async close() {
       stopped = true;
+      wake();
       if (connection) await connection.close().catch(() => {});
       await loop;
     },

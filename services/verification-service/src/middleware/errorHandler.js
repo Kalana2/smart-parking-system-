@@ -11,7 +11,11 @@ function createErrorHandler(log) {
     if (err instanceof DuplicateError) return res.status(409).json({ error: err.message });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'the body is not valid JSON' });
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'the body is too large' });
-    log('error', 'request failed', { method: req.method, path: req.path, error: err.message }); // detail stays in the log, not the reply
+    // A mistake by the client (a bad percent-encoding, an unsupported charset) is theirs, not a server error.
+    const status = err.status || err.statusCode;
+    if (Number.isInteger(status) && status >= 400 && status < 500) return res.status(status).json({ error: 'bad request' });
+    // The path is left out of the log: it holds the plate.
+    log('error', 'request failed', { method: req.method, error: err.message });
     return res.status(500).json({ error: 'internal error' });
   };
 }

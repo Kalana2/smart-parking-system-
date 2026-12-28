@@ -58,6 +58,23 @@ test('malformed or oversized bodies and bad paging never reach the database', as
   assert.equal(repo.calls.length, 0);
 });
 
+test('requests the client got wrong are 4xx, not server errors, and the log never holds a plate', async (t) => {
+  const logs = [];
+  const repo = fakeRepository();
+  const app = createApp({ vehicles: createVehicleService(repo), ready: async () => ({ ok: true }), log: (...a) => logs.push(JSON.stringify(a)) });
+  const { call, close } = await listen(app);
+  t.after(close);
+  assert.equal((await call('GET', '/vehicles/%')).status, 400);
+  assert.equal((await call('GET', '/vehicles/%E0%A4%A')).status, 400);
+  assert.equal((await call('POST', '/vehicles', { plate_number: 'ABC1234' }, { 'content-type': 'application/json; charset=latin1' })).status, 415);
+  assert.equal((await call('POST', '/vehicles', { plate_number: 'ABC1234' }, { 'content-encoding': 'foo' })).status, 415);
+  assert.equal(logs.length, 0, 'client mistakes are not errors worth logging');
+  repo.findByPlate = async () => { throw new Error('database down'); };
+  assert.equal((await call('GET', '/vehicles/ABC1234')).status, 500);
+  assert.equal(logs.length, 1);
+  assert.doesNotMatch(logs[0], /ABC1234/); // plates are personal data
+});
+
 test('a database failure is a 500 that does not leak the reason', async (t) => {
   const { call, close, repo } = await start();
   t.after(close);

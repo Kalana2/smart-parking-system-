@@ -22,18 +22,27 @@ async function processDelivery({ content, validate, verifier, log }) {
 
 // Acknowledge only after the work is done, so a crash mid-way means the message comes back.
 async function handleDelivery(channel, message, process, { log, sleep, retryDelayMs }) {
+  // If the channel closed meanwhile the ack or nack throws; the broker puts an unacknowledged message back by itself,
+  // so that is only worth a log line. Letting it escape would end the whole process.
+  const settle = (action) => {
+    try {
+      action();
+    } catch (err) {
+      log('warn', 'could not acknowledge, the channel is closed: the broker will redeliver the message', { error: err.message });
+    }
+  };
   try {
     await process(message.content);
-    channel.ack(message);
+    settle(() => channel.ack(message));
   } catch (err) {
     if (err instanceof PermanentError) {
       log('error', 'dropped a message that can never be processed', { error: err.message });
-      channel.ack(message);
+      settle(() => channel.ack(message));
       return;
     }
     log('error', 'processing failed, the message will be tried again', { error: err.message });
     await sleep(retryDelayMs); // a short pause, so a database that is down is not hammered in a tight loop
-    channel.nack(message, false, true);
+    settle(() => channel.nack(message, false, true));
   }
 }
 

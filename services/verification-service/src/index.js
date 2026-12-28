@@ -1,9 +1,9 @@
 'use strict';
 
-const { Pool } = require('pg');
+const { createPool } = require('./models/pool');
 const { loadConfig } = require('./config');
 const { log } = require('./utils/logger');
-const { createApp } = require('./app');
+const { createApp, startHttp } = require('./app');
 const { createVehicleRepository } = require('./models/Vehicle');
 const { createVehicleService } = require('./services/vehicleService');
 const { createVerifier } = require('./services/verifier');
@@ -16,7 +16,7 @@ async function main() {
   const config = loadConfig();
   const validators = createValidators({ consumePath: config.schemaConsumePath, publishPath: config.schemaPublishPath });
 
-  const pool = new Pool({ ...config.postgres, max: 10, connectionTimeoutMillis: 5000 });
+  const pool = createPool(config.postgres);
   // Without this handler an error on an idle connection (the database restarting) would crash the whole service.
   pool.on('error', (err) => log('error', 'idle database connection failed', { error: err.message }));
   const repository = createVehicleRepository(pool);
@@ -38,9 +38,12 @@ async function main() {
     return { ok: true };
   };
   const app = createApp({ vehicles: createVehicleService(repository), ready });
-  const server = app.listen(config.port, () => log('info', 'verification service listening', { port: config.port }));
+  const server = startHttp(app, config.port, log);
 
+  let stopping = false;
   const stop = async (signal) => {
+    if (stopping) return; // a second signal must not end the pool twice
+    stopping = true;
     log('info', 'shutting down', { signal });
     setTimeout(() => process.exit(1), 10000).unref(); // do not hang on a stuck connection
     server.close();

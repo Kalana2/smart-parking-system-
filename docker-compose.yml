@@ -218,7 +218,7 @@ services:
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/vehicle.verified.v1.json
       RESULT_TTL_SEC: ${RESULT_TTL_SEC:-60}
     ports:
-      - "127.0.0.1:3001:3001"  # no login here: the gateway will add it, so keep the registry off the network
+      - "127.0.0.1:${VERIFICATION_PORT:-3001}:3001"  # no login here: the gateway will add it, so keep the registry off the network
     volumes:
       - ./shared:/app/shared:ro
     depends_on:

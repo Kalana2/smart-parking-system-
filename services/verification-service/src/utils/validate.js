@@ -24,7 +24,7 @@ function parseVehicle(body, { update = false } = {}) {
     if ('plate_number' in body) problems.push('plate_number cannot be changed: delete the vehicle and register it again');
   } else {
     const plate = normalizePlate(body.plate_number);
-    if (plate === null) problems.push('plate_number must be 2-20 letters or digits (spaces and dashes are ignored)');
+    if (plate === null) problems.push('plate_number must be 2-20 letters A-Z or digits (spaces, dashes, dots and underscores are ignored; other characters are not allowed)');
     out.plate_number = plate;
   }
 

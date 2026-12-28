@@ -40,7 +40,7 @@ function loadConfig(env = process.env) {
       queue: text(env, 'RABBITMQ_QUEUE', 'verification-service'),
       consumeKey: text(env, 'RABBITMQ_CONSUME_KEY', 'plate.detected.v1'),
       publishKey: text(env, 'RABBITMQ_PUBLISH_KEY', 'vehicle.verified.v1'),
-      prefetch: whole(env, 'RABBITMQ_PREFETCH', 10, 1, 1000),
+      prefetch: whole(env, 'RABBITMQ_PREFETCH', 1, 1, 1000), // one at a time keeps a vehicle's results in order
     },
     schemaConsumePath: text(env, 'EVENT_SCHEMA_CONSUME_PATH', '/app/shared/events/plate.detected.v1.json'),
     schemaPublishPath: text(env, 'EVENT_SCHEMA_PUBLISH_PATH', '/app/shared/events/vehicle.verified.v1.json'),

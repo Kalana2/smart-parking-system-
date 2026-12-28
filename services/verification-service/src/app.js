@@ -27,4 +27,17 @@ function createApp({ vehicles, ready, log = defaultLog }) {
   return app;
 }
 
-module.exports = { createApp };
+// Starts listening. If that fails (the port is taken) the service stops instead of running on without its API.
+function startHttp(app, port, log, exit = process.exit, host) {
+  const onListen = (err) => {
+    if (err) {
+      log('error', 'cannot listen', { port, error: err.message });
+      exit(1);
+      return;
+    }
+    log('info', 'verification service listening', { port });
+  };
+  return host ? app.listen(port, host, onListen) : app.listen(port, onListen);
+}
+
+module.exports = { createApp, startHttp };

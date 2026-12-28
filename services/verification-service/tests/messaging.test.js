@@ -55,6 +55,16 @@ test('a permanent failure is dropped instead of looping forever', async () => {
   assert.deepEqual(ch.calls, [['ack', 'MSG']]);
 });
 
+test('an acknowledgement that fails because the channel just closed does not crash the process', async () => {
+  const closed = () => { throw new Error('Channel closed'); };
+  const logs = [];
+  const opts = { log: (...a) => logs.push(a), sleep: async () => {}, retryDelayMs: 0 };
+  await handleDelivery({ ack: closed, nack: closed }, 'MSG', async () => {}, opts); // the work was done, the ack fails
+  await handleDelivery({ ack: closed, nack: closed }, 'MSG', async () => { throw new Error('database down'); }, opts); // and the nack too
+  await handleDelivery({ ack: closed, nack: closed }, 'MSG', async () => { throw new PermanentError('bad'); }, opts);
+  assert.ok(logs.some((l) => /redeliver/.test(l[1])));
+});
+
 test('publishing validates, needs a connection, and waits for the broker to confirm', async () => {
   const sent = [];
   const channel = { publish: (...a) => { sent.push(a); return true; }, waitForConfirms: async () => { sent.push('confirmed'); } };
@@ -135,6 +145,36 @@ test('after the connection drops it reconnects, backing off while the broker is 
   assert.deepEqual(pauses.slice(0, 3), [1000, 2000, 4000]);
   assert.equal(await Promise.resolve(m.isConnected()), true);
   await m.close();
+});
+
+test('the broker cancelling the consumer (the queue was deleted) restarts the connection', async () => {
+  const broker = fakeBroker();
+  const m = startMessaging({ amqp: broker.amqp, config: loadConfig({}).rabbit, onMessage: async () => {}, log: quiet, sleep: async () => {} });
+  await until(() => m.isConnected());
+  await broker.connections[0].channels[0].consumer(null); // what the broker sends when the queue disappears
+  await until(() => broker.connects === 2 && m.isConnected());
+  await m.close();
+});
+
+test('connecting gives up after a while instead of hanging on a broker that never answers', async () => {
+  const broker = fakeBroker();
+  const seen = [];
+  const connect = broker.amqp.connect;
+  broker.amqp.connect = (...args) => { seen.push(args); return connect(...args); };
+  const m = startMessaging({ amqp: broker.amqp, config: loadConfig({}).rabbit, onMessage: async () => {}, log: quiet, sleep: async () => {} });
+  await until(() => m.isConnected());
+  assert.ok(seen[0][1] && seen[0][1].timeout > 0 && seen[0][1].timeout <= 30000);
+  await m.close();
+});
+
+test('closing while waiting to reconnect is immediate', async () => {
+  const broker = fakeBroker();
+  broker.failNext = 1000;
+  const m = startMessaging({ amqp: broker.amqp, config: loadConfig({}).rabbit, onMessage: async () => {}, log: quiet, sleep: () => new Promise(() => {}) });
+  await until(() => broker.connects >= 1);
+  const started = Date.now();
+  await m.close();
+  assert.ok(Date.now() - started < 500);
 });
 
 test('there is nothing to publish with while disconnected, so readiness says not ready', async () => {
