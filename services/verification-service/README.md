@@ -19,6 +19,7 @@ No login here: the API gateway adds it later, so compose publishes the port on l
 | `DELETE` | `/vehicles/:plate` | 204, or 404 |
 | `GET` | `/healthz`, `/readyz` | `/readyz` is 503 until the broker is connected and the `vehicles` table exists |
 
+- Replies include the row `id` (used in the change log, which never contains plates or owners).
 - Plates are cleaned to uppercase letters and digits (2 to 20), so `ABC-1234`, `abc 1234`, `ABC.1234` and `ABC1234` are
   one plate, in the body and in the URL. Spaces, dashes, dots and underscores are ignored; any other character (such as
   `Ç`) means it is not a plate, so it is refused rather than quietly shortened into another car's plate.

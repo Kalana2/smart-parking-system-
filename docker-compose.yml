@@ -217,6 +217,7 @@ services:
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/plate.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/vehicle.verified.v1.json
       RESULT_TTL_SEC: ${RESULT_TTL_SEC:-60}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],verification-service}
     ports:
       - "127.0.0.1:${VERIFICATION_PORT:-3001}:3001"  # no login here: the gateway will add it, so keep the registry off the network
     volumes:

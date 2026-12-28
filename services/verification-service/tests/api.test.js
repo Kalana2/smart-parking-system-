@@ -119,6 +119,17 @@ test('requests for some other host name are refused (DNS rebinding), the usual l
   assert.equal(await withHost('verification-service:3001'), 200);
 });
 
+test('the health check answers whatever Host it is asked with, so the container health check cannot fail on it', async (t) => {
+  const app = createApp({ vehicles: createVehicleService(fakeRepository()), ready: async () => ({ ok: true }), log: () => {}, allowedHosts: ['verification-service'] });
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  t.after(() => server.close());
+  const http = require('node:http');
+  const get = (path) => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: server.address().port, path, headers: { Host: 'something-else' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  assert.deepEqual([await get('/healthz'), await get('/vehicles')], [200, 421]);
+});
+
 test('every change to the registry is logged with its row number, never the plate or the owner', async (t) => {
   const logs = [];
   const repo = fakeRepository();

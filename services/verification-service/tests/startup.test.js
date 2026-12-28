@@ -11,9 +11,9 @@ test('a port that is already taken stops the service instead of running without 
   t.after(() => taken.close());
   const exits = [];
   const logs = [];
-  const server = startHttp({ use() {}, listen: (port, host, cb) => { const s = net.createServer(); s.listen(port, host, () => cb()); s.on('error', cb); return s; } }, taken.address().port, (...a) => logs.push(a), (code) => exits.push(code), '127.0.0.1');
-  await new Promise((r) => setTimeout(r, 100));
-  server.close?.();
+  const server = startHttp(require('express')(), taken.address().port, (...a) => logs.push(a), (code) => exits.push(code), '127.0.0.1'); // the real Express 5
+  await new Promise((r) => setTimeout(r, 200));
+  server.close();
   assert.deepEqual(exits, [1]);
   assert.ok(logs.some((l) => l[0] === 'error'));
 });

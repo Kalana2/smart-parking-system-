@@ -2,6 +2,7 @@
 
 const { handleDelivery } = require('./consumer');
 
+const STABLE_MS = 30000;
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Keeps one connection to the broker: a durable queue bound to the plate key, a consumer, and a confirm channel for
@@ -14,6 +15,7 @@ function startMessaging({
   let connected = false;
   let stopped = false;
   let backoff = 1000;
+  let connectedAt = 0;
   let wake;
   const stopping = new Promise((resolve) => { wake = resolve; }); // lets close() cut a reconnect wait short
 
@@ -22,6 +24,10 @@ function startMessaging({
       protocol: 'amqp', hostname: config.host, port: config.port, username: config.user, password: config.password, heartbeat: 30,
     }, { timeout: 10000 }); // a broker that accepts the connection but never answers must not hang the service
     connection.on('error', (err) => log('warn', 'broker connection error', { error: err.message }));
+    if (stopped) { // close() was called while this connection was being made
+      await connection.close().catch(() => {});
+      return undefined;
+    }
     const closed = new Promise((resolve) => connection.once('close', resolve));
 
     const consumer = await connection.createChannel();
@@ -43,7 +49,7 @@ function startMessaging({
       return connection.close().catch(() => {});
     });
     connected = true;
-    backoff = 1000; // only a connection that really worked starts the waiting again from the beginning
+    connectedAt = Date.now();
     log('info', 'connected to the broker');
     return closed;
   }
@@ -52,10 +58,14 @@ function startMessaging({
     while (!stopped) {
       try {
         await connectOnce();
+        // Only a connection that stayed up for a while starts the waiting again from the beginning: one that drops
+        // right after every connect (a refused permission, say) must not reconnect in a tight loop.
+        if (connectedAt && Date.now() - connectedAt >= STABLE_MS) backoff = 1000;
       } catch (err) {
         log('warn', 'broker unavailable', { error: err.message });
       }
       connected = false;
+      connectedAt = 0;
       publishChannel = null;
       if (stopped) break;
       await Promise.race([sleep(backoff), stopping]);

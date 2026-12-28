@@ -189,6 +189,28 @@ test('closing while waiting to reconnect is immediate', async () => {
   assert.ok(Date.now() - started < 500);
 });
 
+test('closing while a connection is still being made leaves nothing connected', async () => {
+  const broker = fakeBroker();
+  const slow = broker.amqp.connect;
+  broker.amqp.connect = async (...a) => { await new Promise((r) => setTimeout(r, 60)); return slow(...a); }; // the handshake takes a while
+  const m = startMessaging({ amqp: broker.amqp, config: loadConfig({}).rabbit, onMessage: async () => {}, log: quiet, sleep: async () => {} });
+  await new Promise((r) => setTimeout(r, 10));
+  await m.close();
+  assert.equal(m.isConnected(), false);
+  assert.equal(broker.connections[0].channels.length, 0, 'no channel or consumer was set up after the stop');
+});
+
+test('a connection that keeps dropping right after it is made does not reconnect in a tight loop', async () => {
+  const broker = fakeBroker();
+  const pauses = [];
+  const connect = broker.amqp.connect;
+  broker.amqp.connect = async (...a) => { const c = await connect(...a); setTimeout(() => c.emit('close'), 1); return c; }; // fails soon after every connect
+  const m = startMessaging({ amqp: broker.amqp, config: loadConfig({}).rabbit, onMessage: async () => {}, log: quiet, sleep: async (ms) => { pauses.push(ms); await new Promise((r) => setTimeout(r, 5)); } });
+  await until(() => pauses.length >= 4);
+  assert.deepEqual(pauses.slice(0, 4), [1000, 2000, 4000, 8000]);
+  await m.close();
+});
+
 test('there is nothing to publish with while disconnected, so readiness says not ready', async () => {
   const broker = fakeBroker();
   broker.failNext = 1000;
