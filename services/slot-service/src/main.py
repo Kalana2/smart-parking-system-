@@ -17,7 +17,7 @@ from publisher import Publisher
 from slot_learner import SlotLearner
 from slot_manager import SlotManager
 
-PICTURE_MAX_WIDTH = 1280
+CAMERA_FIELDS = ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")
 INPUT_ERRORS = (ValueError, TypeError, KeyError, AttributeError)
 
 
@@ -43,7 +43,9 @@ def _consumer_loop(state, consumer):
 def create_app(config, publisher, start_consumer=True):
 	app = FastAPI(title="Slot Service", version="2.0")
 	state = AppState()
-	manager = SlotManager(config.map_path, config.camera_timeout_sec)
+	manager = SlotManager(
+		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px
+	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
 	app.state.manager, app.state.learner = manager, learner
 
@@ -98,7 +100,10 @@ def create_app(config, publisher, start_consumer=True):
 	@app.put("/api/map/cameras/{camera_id}")
 	def put_camera(camera_id: str, data: dict):
 		try:
-			return manager.set_camera(camera_id, data["image_points"], data["map_points"], data.get("ground_point", "bottom"))
+			return manager.set_camera(
+				camera_id, data["image_points"], data["map_points"], data.get("ground_point", "bottom"),
+				data.get("image_width", 0), data.get("image_height", 0), data.get("distortion"),
+			)
 		except INPUT_ERRORS as exc:
 			raise invalid(exc)
 
@@ -171,15 +176,17 @@ def create_app(config, publisher, start_consumer=True):
 		except ValueError as exc:
 			raise invalid(exc)
 		layers = []
-		for camera in current["cameras"]:
-			jpeg = fetch_picture(camera["camera_id"])  # outside any lock; a dead camera just leaves a blank patch
+		for entry in current["cameras"]:
+			jpeg = fetch_picture(entry["camera_id"])  # outside any lock; a dead camera just leaves a blank patch
 			picture = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR) if jpeg else None
 			if picture is None:
 				continue
-			if picture.shape[1] > PICTURE_MAX_WIDTH:
-				picture = cv2.resize(picture, (PICTURE_MAX_WIDTH, picture.shape[0] * PICTURE_MAX_WIDTH // picture.shape[1]))
-			layers.append((CameraMap(**{k: camera[k] for k in ("camera_id", "image_points", "map_points", "ground_point")}), picture))
-		image, _ = render_background(layers, bounds, pixels_per_metre(bounds))
+			camera = CameraMap(**{k: entry[k] for k in CAMERA_FIELDS})
+			size = (camera.image_width, camera.image_height)
+			if all(size) and picture.shape[1::-1] != size:
+				picture = cv2.resize(picture, size)  # the calibration was clicked at this size
+			layers.append((camera, picture))
+		image, _ = render_background(layers, bounds, pixels_per_metre(bounds), config.max_m_per_px)
 		return Response(content=cv2.imencode(".png", image)[1].tobytes(), media_type="image/png")
 
 	@app.get("/map", response_class=HTMLResponse)

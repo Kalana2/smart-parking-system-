@@ -71,6 +71,9 @@ class Config:
 	park_min_sec: float
 	vacancy_sec: float
 	min_visits: int
+	confirm_frames: int
+	smooth_frames: int
+	max_m_per_px: float
 
 
 def load_config():
@@ -96,4 +99,7 @@ def load_config():
 		park_min_sec=_get_float("PARK_MIN_SEC", "180", minimum=1),
 		vacancy_sec=_get_float("VACANCY_SEC", "60", minimum=1),
 		min_visits=_get_int("MIN_VISITS", "3", minimum=2),
+		confirm_frames=_get_int("CONFIRM_FRAMES", "3", minimum=1),
+		smooth_frames=_get_int("SMOOTH_FRAMES", "5", minimum=1),
+		max_m_per_px=_get_float("MAX_METRES_PER_PIXEL", "0.25", minimum=0.01),
 	)

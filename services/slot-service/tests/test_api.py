@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 sys.path.append(str(SRC_DIR))
+sys.path.append(str(Path(__file__).resolve().parent))
 
 import main
 
@@ -31,6 +32,7 @@ def api(tmp_path, monkeypatch):
 		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"),
 		camera_urls={"cam": "http://camera:8001"}, camera_timeout_sec=10,
 		park_min_sec=180, vacancy_sec=60, min_visits=3,
+		confirm_frames=1, smooth_frames=1, max_m_per_px=0.25,
 	)
 	publisher = Publisher()
 	app = main.create_app(config, publisher, start_consumer=False)
@@ -89,3 +91,26 @@ def test_suggestion_can_be_accepted_or_rejected(api):
 
 def test_map_page_is_served(api):
 	assert api.client.get("/map").status_code == 200
+
+
+def test_calibration_reports_per_point_errors_and_keeps_picture_size_and_lens(api):
+	import scene
+
+	camera = scene.make(k1=-0.12)
+	body = {"image_points": camera.image_points, "map_points": camera.map_points, "image_width": 640, "image_height": 360}
+	saved = api.client.put("/api/map/cameras/cam", json=body).json()
+	assert len(saved["point_errors_m"]) == len(camera.image_points)
+	assert saved["distortion"] != 0
+	stored = api.client.get("/api/map").json()["cameras"][0]
+	assert (stored["image_width"], stored["distortion"]) == (640, saved["distortion"])
+
+
+def test_background_resizes_a_picture_taken_at_another_size(api, monkeypatch):
+	import scene
+
+	camera = scene.make()
+	body = {"image_points": camera.image_points, "map_points": camera.map_points, "image_width": 640, "image_height": 360}
+	api.client.put("/api/map/cameras/cam", json=body)
+	small = cv2.imencode(".jpg", np.full((90, 160, 3), 200, np.uint8))[1].tobytes()  # a quarter-size snapshot
+	monkeypatch.setattr(main.httpx, "get", lambda url, **kw: SimpleNamespace(status_code=200, content=small))
+	assert api.client.get("/api/map/background.png").status_code == 200
