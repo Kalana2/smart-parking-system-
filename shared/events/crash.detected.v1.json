@@ -1,0 +1,29 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "crash.detected.v1",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["event_id", "timestamp", "camera_id", "track_ids", "severity", "location", "reason"],
+	"properties": {
+		"event_id": { "type": "string", "format": "uuid" },
+		"timestamp": { "type": "string", "format": "date-time" },
+		"camera_id": { "type": "string", "minLength": 1 },
+		"track_ids": {
+			"description": "The vehicles involved, as tracked by this camera",
+			"type": "array",
+			"minItems": 1,
+			"maxItems": 2,
+			"uniqueItems": true,
+			"items": { "type": "integer", "minimum": 0 }
+		},
+		"severity": { "type": "string", "enum": ["low", "medium", "high"] },
+		"location": {
+			"description": "[x, y] in pixels of this camera's picture",
+			"type": "array",
+			"minItems": 2,
+			"maxItems": 2,
+			"items": { "type": "number" }
+		},
+		"reason": { "type": "string", "enum": ["overlap", "velocity", "trajectory"] }
+	}
+}
