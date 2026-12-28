@@ -15,13 +15,21 @@ def make():
 
 
 def run(tracker, frames):
-	return [change for second, gaps in frames for change in tracker.update(gaps, at(second))]
+	"""Feed a frame every second, holding each entry's gaps until the next one."""
+	changes, previous = [], None
+	for second, gaps in frames:
+		if previous:
+			for between in range(int(previous[0]) + 1, int(second)):
+				changes += tracker.update(previous[1], at(between))
+		changes += tracker.update(gaps, at(second))
+		previous = (second, gaps)
+	return changes
 
 
 def test_free_is_published_once_after_the_gap_is_stable():
 	tracker = make()
 	assert run(tracker, [(0, [GAP]), (4, [GAP])]) == []
-	[change] = tracker.update([GAP], at(5))
+	[change] = run(tracker, [(4, [GAP]), (5, [GAP])])[-1:]
 	assert (change["status"], change["vehicle_fit"], change["location"]) == ("free", "car", GAP)
 	assert change["stable_since"] == T0
 	assert tracker.update([GAP], at(6)) == []
@@ -50,3 +58,20 @@ def test_short_lived_and_too_small_gaps_are_never_reported():
 	assert run(make(), [(0, [GAP]), (3, []), (9, [])]) == []
 	small = [0, 0, 20, 20]
 	assert run(make(), [(0, [small]), (10, [small])]) == []
+
+
+def test_a_gap_unseen_too_long_starts_again():
+	tracker = make()
+	tracker.update([GAP], at(0))
+	assert tracker.update([GAP], at(100)) == []
+
+
+def test_width_wobbling_under_the_smallest_fit_is_not_taken():
+	narrow, wide = [0, 0, 58, 100], [0, 0, 62, 100]
+	changes = run(make(), [(0, [wide]), (6, [narrow]), (12, [wide])])
+	assert [c["status"] for c in changes] == ["free"]
+
+
+def test_fit_and_location_are_the_current_ones():
+	[change] = run(make(), [(0, [[0, 0, 160, 250]]), (1, [[0, 0, 131, 250]]), (6, [[0, 0, 131, 250]])])
+	assert (change["vehicle_fit"], change["location"]) == ("motorcycle", [0, 0, 131, 250])

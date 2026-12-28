@@ -27,31 +27,27 @@ class GapTracker:
 	def update(self, locations, now):
 		"""Feed one frame's gaps; return the gaps whose status changed."""
 		changes = []
-		for location in locations:
-			fit = classify(location[2], location[3])
-			if fit is None:
-				continue
-			# Compare against where the gap started so slow drift becomes a new gap.
-			gap = next((g for g in self._gaps if self._matches(g["location"], location)), None)
-			if gap is None:
-				gap = {
-					"slot_id": f"dyn-{uuid.uuid4().hex[:8]}",
-					"location": location,
-					"vehicle_fit": fit,
-					"since": now,
-					"published": False,
-				}
-				self._gaps.append(gap)
-			gap["last_seen"] = now
-			if not gap["published"] and (now - gap["since"]).total_seconds() >= self.stable_sec:
-				gap["published"] = True
-				changes.append(self._change(gap, "free"))
-
 		kept = []
+		# Expire before matching, so a gap unseen for too long is not revived.
 		for gap in self._gaps:
 			if (now - gap["last_seen"]).total_seconds() < self.missing_sec:
 				kept.append(gap)
 			elif gap["published"]:
 				changes.append(self._change(gap, "taken"))
 		self._gaps = kept
+
+		for location in locations:
+			fit = classify(location[2], location[3])
+			# Compare against where the gap started so slow drift becomes a new gap.
+			gap = next((g for g in self._gaps if self._matches(g["location"], location)), None)
+			if gap is None:
+				if fit is None:
+					continue
+				gap = {"slot_id": f"dyn-{uuid.uuid4().hex[:8]}", "location": location, "since": now, "published": False}
+				self._gaps.append(gap)
+			gap["last_seen"] = now
+			if fit and not gap["published"] and (now - gap["since"]).total_seconds() >= self.stable_sec:
+				# Report the gap as it is now, not as it first appeared.
+				gap.update(location=location, vehicle_fit=fit, published=True)
+				changes.append(self._change(gap, "free"))
 		return changes
