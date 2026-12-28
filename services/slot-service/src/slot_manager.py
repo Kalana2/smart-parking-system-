@@ -170,6 +170,7 @@ class SlotManager:
 
 			for slot_id, state in self._states.items():
 				if slot_id not in matched and state.status == "occupied":
+					left_track_id = state.track_id
 					state.status = "free"
 					state.track_id = -1
 					state.iou_score = 0.0
@@ -180,7 +181,7 @@ class SlotManager:
 						"camera_id": camera_id,
 						"slot_id": slot_id,
 						"status": "free",
-						"track_id": -1,
+						"track_id": left_track_id,
 						"iou_score": 0.0,
 					})
 
