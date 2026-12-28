@@ -1,0 +1,23 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "dynamic.slot.detected.v1",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["event_id", "timestamp", "camera_id", "slot_id", "location", "status", "vehicle_fit", "stable_since"],
+	"properties": {
+		"event_id": { "type": "string", "format": "uuid" },
+		"timestamp": { "type": "string", "format": "date-time" },
+		"camera_id": { "type": "string", "minLength": 1 },
+		"slot_id": { "type": "string", "minLength": 1 },
+		"location": {
+			"description": "[x, y, width, height] in frame pixels",
+			"type": "array",
+			"minItems": 4,
+			"maxItems": 4,
+			"items": { "type": "number" }
+		},
+		"status": { "type": "string", "enum": ["free", "taken"] },
+		"vehicle_fit": { "type": "string", "enum": ["motorcycle", "car", "van"] },
+		"stable_since": { "type": "string", "format": "date-time" }
+	}
+}
