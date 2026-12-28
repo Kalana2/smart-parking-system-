@@ -88,12 +88,11 @@ def test_background_and_camera_snapshot_only_for_configured_cameras(api):
 
 def test_suggestion_can_be_accepted_or_rejected(api):
 	learner = api.app.state.learner
-	t = 0
-	for visit in range(3):
-		for t in range(t + 1000, t + 1300, 10):
+	for visit in range(3):  # three different cars on three different days
+		start = (visit + 1) * 86400
+		for t in range(start, start + 300, 10):
 			learner.observe([(20, 30, f"cam:{visit}")], t)
-		learner.observe([], t + 100)
-		t += 100
+		learner.observe([], start + 400)
 	[suggestion] = api.client.get("/api/map/suggestions").json()["suggestions"]
 	accepted = api.client.post(f"/api/map/suggestions/{suggestion['id']}/accept", json={"slot_id": "L1"})
 	assert accepted.status_code == 200
