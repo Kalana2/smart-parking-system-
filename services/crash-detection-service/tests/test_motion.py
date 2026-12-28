@@ -123,3 +123,75 @@ def test_the_history_of_a_track_is_bounded():
 	run(analyzer, [[car(1, 100 + (i % 5), 200)] for i in range(5000)], step=0.1)
 	assert analyzer.tracked() <= 1
 	assert analyzer.history_length("cam", 1) <= 64
+
+
+def crash_frames(n=40):
+	return [[car(1, 300, 200), car(2, 700 - 40 * i, 200)] for i in range(n)]
+
+
+def test_one_wrong_clock_value_does_not_blind_the_camera():
+	analyzer = MotionAnalyzer()
+	analyzer.update("cam", [car(1, 100, 200)], 1000.0 + 3600)  # a stamp an hour ahead
+	assert reasons(run(analyzer, crash_frames(), start=1000.0)) == [("overlap", "high", [1, 2])]
+	stepped_back = MotionAnalyzer()
+	run(stepped_back, [[car(9, 50, 50)]] * 5, start=5000.0)
+	assert reasons(run(stepped_back, crash_frames(), start=1000.0)) == [("overlap", "high", [1, 2])]  # clock set back hours
+
+
+def test_parked_cars_that_swap_ids_or_jump_do_not_look_like_a_stop():
+	swap = [[car(1, 100, 200), car(2, 210, 200)]] * 20 + [[car(2, 100, 200), car(1, 210, 200)]] * 20
+	assert run(MotionAnalyzer(), swap) == []
+	shifted = [[car(1, 300, 200)]] * 20 + [[car(1, 350, 200)]] * 20  # half the car hidden: the box centre moves 50 px at once
+	assert run(MotionAnalyzer(), shifted) == []
+	reused = [[car(5, 100, 200)]] * 20 + [[car(5, 600, 200)]] * 20  # the id taken by another parked car
+	assert run(MotionAnalyzer(), reused) == []
+
+
+def test_a_car_creeping_for_half_a_second_then_stopping_is_not_a_crash():
+	frames = [[car(1, 100, 200)]] * 20 + [[car(1, 100 + 12 * i, 200)] for i in range(5)] + [[car(1, 160, 200)]] * 20
+	assert run(MotionAnalyzer(), frames) == []
+
+
+def test_a_looped_video_is_not_a_vehicle_that_teleports():
+	clip = [[car(1, 100 + 8 * i, 200)] for i in range(60)]  # a 6 s clip: one car at a steady 80 px/s
+	assert run(MotionAnalyzer(), clip * 10) == []
+
+
+def test_a_car_missing_for_one_frame_at_impact_still_raises_the_overlap():
+	frames = [[car(1, 300, 200), car(2, 700 - 20 * i, 200)] for i in range(30)]  # 200 px/s: overlapping from frame 19 on
+	del frames[19][1]  # car 2 is not detected in the first frame where the boxes overlap by more than half
+	assert reasons(run(MotionAnalyzer(), frames)) == [("overlap", "high", [1, 2])]
+
+
+def test_boxes_the_tracker_only_predicted_are_not_vehicles():
+	parked = [car(1, 300, 200)]
+	coasting = [dict(car(2, 700 - 40 * i, 200), confidence=0.0) for i in range(40)]  # the detector lost car 2; the tracker glides it on
+	frames = [parked + [coasting[i]] for i in range(40)]
+	assert run(MotionAnalyzer(), frames) == []
+
+
+def test_a_harmless_pass_by_does_not_hide_a_real_stop_a_few_seconds_later():
+	passing = [[car(1, 300, 200), car(3, 700 - 40 * i, 200)] for i in range(14)]  # car 3 slides across parked car 1 at 1.0 s
+	moving = [[car(1, 300 + 30 * i, 200)] for i in range(30)]  # then car 1 drives off for 3 s...
+	stopped = [[car(1, 300 + 30 * 29, 200)]] * 20  # ...and hits something
+	got = reasons(run(MotionAnalyzer(), passing + moving + stopped))
+	assert ("overlap", "high", [1, 3]) in got and ("velocity", "medium", [1]) in got
+
+
+def test_old_alert_records_are_forgotten():
+	analyzer = MotionAnalyzer(cooldown_sec=1)
+	for track in range(50):
+		run(analyzer, [[car(track * 2 + 1, 300, 200), car(track * 2 + 2, 700 - 40 * i, 200)] for i in range(25)], start=1000.0 + track * 100)
+	assert analyzer.remembered_alerts() <= 4
+
+
+def test_a_huge_number_in_a_box_skips_only_that_vehicle():
+	broken = {"track_id": 9, "class": "car", "bbox": [0, 0, 10 ** 400, 10]}
+	frames = [[broken] + vehicles for vehicles in crash_frames()]
+	assert reasons(run(MotionAnalyzer(), frames)) == [("overlap", "high", [1, 2])]
+
+
+def test_history_is_kept_by_time_not_by_count():
+	analyzer = MotionAnalyzer()
+	run(analyzer, [[car(1, 100 + (i % 3), 200)] for i in range(1200)], step=1 / 60)  # 20 s at 60 fps
+	assert analyzer.history_length("cam", 1) <= 200
