@@ -205,7 +205,9 @@ function renderLive() {
   }
 }
 function renderSuggestions(unused) {
-  const list = $('suggestions'); list.replaceChildren();
+  const list = $('suggestions');
+  if (list.contains(document.activeElement)) return;  // do not pull the box away while an id is being typed
+  list.replaceChildren();
   for (const sg of suggestions) {
     const li = el('li'); const id = el('input'); id.className = 'grow'; id.placeholder = 'slot id';
     id.value = typedIds[sg.id] || 'L' + (lot.slots.length + 1); id.oninput = () => { typedIds[sg.id] = id.value; };
@@ -294,8 +296,8 @@ function loadPicture() {
     pictureImg = img; picture.width = img.naturalWidth; picture.height = img.naturalHeight; loadSaved(); drawPicture();
     const saved = lot.cameras.find((c) => c.camera_id === id);
     if (saved && saved.image_width && (saved.image_width !== img.naturalWidth || saved.image_height !== img.naturalHeight)) {
-      const msg = 'This camera now sends ' + img.naturalWidth + 'x' + img.naturalHeight + ' pictures but was calibrated at ' + saved.image_width + 'x' + saved.image_height + '. Cars are placed wrongly until you calibrate it again.';
-      $('camera-result').textContent = msg; toast(msg, false);
+      const msg = 'This camera now sends ' + img.naturalWidth + 'x' + img.naturalHeight + ' pictures but was calibrated at ' + saved.image_width + 'x' + saved.image_height + '. Cars are placed wrongly until you calibrate it again, so the old points were cleared: click the ground points again.';
+      points = []; renderPoints(); $('camera-result').textContent = msg; toast(msg, false);
     }
   };
   img.onerror = () => { if (token !== pictureToken) return; loadSaved(); toast('No picture from ' + id + ' yet; is its detection service running?', false); };

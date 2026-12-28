@@ -49,7 +49,8 @@ Detection now uses `CAMERA_ID` as its own camera name (default `cam_01`) and slo
 `IOU_THRESHOLD`/`DETECTION_SERVICE_URL`, and make the camera id in `CAMERA_ID`, `CAMERA_URLS` and the calibration the same.
 Frames from a camera with no calibration are ignored, and the log says so once.
 
-Map data is stored in `data/map.json` and `data/learner.json` (git-ignored). A damaged file stops the service
+Map data is stored in `data/map.json` and `data/learner.json`; `data/state.json` (which slots are occupied) and
+`data/outbox.json` (slot events not yet published) let a restart carry on without losing events. All are git-ignored. A damaged file stops the service
 from starting instead of being overwritten.
 
 ## Tests

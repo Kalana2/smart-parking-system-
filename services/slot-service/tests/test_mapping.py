@@ -138,3 +138,18 @@ def test_picture_size_must_make_sense():
 	for width, height in ((-5, 100), (640, 0), (0, 360), (100000, 100000), (1e999, 360), (10**400, 360)):
 		with pytest.raises(ValueError):
 			make(image_width=width, image_height=height)
+
+
+def test_the_stored_lens_value_is_not_rounded_so_a_saved_calibration_reloads():
+	camera = make(k1=0.15)
+	assert camera.to_dict()["distortion"] == camera.distortion
+	again = CameraMap(**{k: camera.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")})
+	assert again.error_m == pytest.approx(camera.error_m, abs=1e-9)
+
+
+def test_ground_to_pixel_stops_early_when_there_is_no_lens_bend_and_is_still_exact():
+	camera = make()
+	assert camera.distortion == 0
+	ground = np.array([[2.0, 3.0], [8.0, 12.0]])
+	pixels, _ = camera.source_pixels(ground)
+	assert pixels[0] == pytest.approx(to_pixel([2, 3]), abs=1e-3)

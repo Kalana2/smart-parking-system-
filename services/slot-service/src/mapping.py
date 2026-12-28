@@ -179,9 +179,13 @@ class CameraMap:
 		target = np.where(finite[:, None], undistorted, 0.0)
 		in_front = finite & (_apply(self.matrix, target)[1] * self.w_sign > 1e-3)
 		pixels = target.copy()
-		for _ in range(40):  # invert the lens model: find d with undistort(d) == target
+		for _ in range(40 if self.distortion else 0):  # invert the lens model: find d with undistort(d) == target
 			q = (pixels - self._centre) / self._half_diagonal
-			pixels = self._centre + (target - self._centre) / (1 + self.distortion * (q * q).sum(axis=1, keepdims=True))
+			moved = self._centre + (target - self._centre) / (1 + self.distortion * (q * q).sum(axis=1, keepdims=True))
+			settled = np.abs(moved - pixels).max() < 1e-3
+			pixels = moved
+			if settled:
+				break
 		return pixels, in_front
 
 	def metres_per_pixel_many(self, pixels):
@@ -212,7 +216,7 @@ class CameraMap:
 			"ground_point": self.ground_point,
 			"image_width": self.image_width,
 			"image_height": self.image_height,
-			"distortion": round(self.distortion, 4),
+			"distortion": self.distortion,  # exact: a rounded value could fail the point check when the map is reloaded
 			"error_m": round(self.error_m, 3),
 			"point_errors_m": [round(e, 3) for e in self.point_errors_m],
 		}
