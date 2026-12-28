@@ -32,3 +32,8 @@ def test_classify_picks_the_largest_type_that_fits():
 
 def test_a_vehicle_partly_inside_a_gap_cancels_it():
 	assert find_gaps([[0, 0, 100, 200], [300, 0, 400, 200], [150, 110, 250, 310]]) == []
+
+
+def test_a_tall_vehicle_does_not_hide_gaps_elsewhere():
+	cars = [[0, 0, 100, 180], [300, 0, 400, 180], [100, 220, 300, 400], [800, 0, 950, 400]]
+	assert [100, 0, 200, 180] in find_gaps(cars)

@@ -2,7 +2,7 @@
 
 
 def _same_row(box, row):
-	top, bottom = min(b[1] for b in row), max(b[3] for b in row)
+	top, bottom = row[0][1], row[0][3]  # a growing extent would chain rows together
 	overlap = min(box[3], bottom) - max(box[1], top)
 	return overlap >= 0.5 * min(box[3] - box[1], bottom - top)
 
