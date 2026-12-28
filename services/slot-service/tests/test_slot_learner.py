@@ -170,3 +170,18 @@ def test_rejecting_a_spot_removes_every_visit_that_made_it(tmp_path):
 	assert suggestions
 	assert learner.reject(suggestions[0]["id"])
 	assert learner.suggestions({}, now=t) == []
+
+
+def test_a_slot_that_has_been_occupied_all_month_is_not_unused(tmp_path):
+	learner = make(tmp_path)
+	learner.slot_used("A1", 0)
+	assert learner.unused(["A1"], now=40 * DAY, occupied=["A1"]) == []
+	assert learner.unused(["A1"], now=41 * DAY) == []  # occupied a moment ago, so its clock restarted
+	assert learner.unused(["A1"], now=75 * DAY) == ["A1"]
+
+
+def test_a_deleted_slot_does_not_leave_a_clock_behind_for_a_reused_id(tmp_path):
+	learner = make(tmp_path)
+	learner.slot_used("A1", 0)
+	learner.unused(["B1"], now=10 * DAY)  # A1 is gone from the map
+	assert learner.unused(["A1"], now=40 * DAY) == []  # a new A1: its clock starts now

@@ -138,7 +138,7 @@ def create_app(config, publisher, start_consumer=True):
 	def suggestions():
 		now = time.time()
 		existing = {s["slot_id"]: Polygon(s["polygon"]) for s in manager.get_map()["slots"]}
-		return {"suggestions": learner.suggestions(existing, now), "unused_slots": learner.unused(list(existing), now)}
+		return {"suggestions": learner.suggestions(existing, now), "unused_slots": learner.unused(list(existing), now, [x["slot_id"] for x in manager.get_states() if x["status"] == "occupied"])}
 
 	@app.post("/api/map/suggestions/{suggestion_id}/accept")
 	def accept(suggestion_id: str, data: dict):

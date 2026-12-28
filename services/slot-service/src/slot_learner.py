@@ -161,9 +161,13 @@ class SlotLearner:
 			self._used[slot_id] = now
 			self._changed(now)
 
-	def unused(self, slot_ids, now):
+	def unused(self, slot_ids, now, occupied=()):
 		"""Slots nobody has used for 30 days. A slot never seen in use starts its clock on the first call."""
 		with self._lock:
+			for slot_id in [i for i in self._used if i not in slot_ids]:
+				del self._used[slot_id]  # deleted from the map: a new slot with that id starts afresh
+			for slot_id in occupied:
+				self._used[slot_id] = now  # occupied right now is in use, however long it has been
 			flagged = []
 			for slot_id in slot_ids:
 				last = self._used.setdefault(slot_id, now)
