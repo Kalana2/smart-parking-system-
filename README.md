@@ -544,7 +544,8 @@ Camera → Detection Service (vehicle.detected)
   "camera_id": "cam_01",
   "track_ids": [12, 15],
   "severity": "high",
-  "location": [320, 240]
+  "location": [320, 240],
+  "reason": "overlap"
 }
 ```
 
