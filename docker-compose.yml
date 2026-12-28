@@ -145,8 +145,9 @@ services:
       PORT: 8004
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/dynamic.slot.detected.v1.json
-      CAMERA_ID: ${CAMERA_ID:-cam_overhead}
       STABLE_SEC: ${STABLE_SEC:-5}
+      MISSING_SEC: ${MISSING_SEC:-2}
+      MATCH_TOLERANCE_PX: ${MATCH_TOLERANCE_PX:-30}
       PYTHONUNBUFFERED: "1"
     ports:
       - "8004:8004"

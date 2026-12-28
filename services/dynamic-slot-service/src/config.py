@@ -51,7 +51,6 @@ class Config:
 	rabbitmq_retry_base_sec: float
 	consume_schema_path: str
 	publish_schema_path: str
-	camera_id: str
 	stable_sec: float
 	missing_sec: float
 	match_tolerance_px: float
@@ -75,8 +74,7 @@ def load_config():
 		publish_schema_path=_get_env(
 			"EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/dynamic.slot.detected.v1.json"
 		),
-		camera_id=os.getenv("CAMERA_ID", "cam_overhead"),
 		stable_sec=_get_float("STABLE_SEC", "5", minimum=0),
-		missing_sec=_get_float("MISSING_SEC", "2", minimum=0),
+		missing_sec=_get_float("MISSING_SEC", "2", minimum=0.1),
 		match_tolerance_px=_get_float("MATCH_TOLERANCE_PX", "30", minimum=0),
 	)
