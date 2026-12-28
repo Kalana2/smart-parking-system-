@@ -1,1 +1,351 @@
-<!DOCTYPE html><title>map</title>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Parking Lot Map</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: #1a1a2e; color: #e0e0e0; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 0 0 8px; color: #93c5fd; }
+  .layout { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
+  .stage { flex: 1 1 600px; min-width: 0; }
+  .side { flex: 0 0 360px; display: flex; flex-direction: column; gap: 12px; }
+  .panel { background: #16213e; border-radius: 8px; padding: 12px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  button, input, select { font: inherit; color: #e0e0e0; background: #0f3460; border: 1px solid #1a4a7a; border-radius: 5px; padding: 5px 10px; }
+  button { cursor: pointer; }
+  button:hover { background: #1a4a7a; }
+  button.on, button.primary { background: #2563eb; border-color: #3b82f6; }
+  canvas { width: 100%; height: auto; display: block; background: #000; border-radius: 6px; cursor: crosshair; }
+  .hint { font-size: 13px; color: #94a3b8; margin: 6px 0; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; font-size: 13px; }
+  .row input.num { width: 72px; }
+  .grow { flex: 1; min-width: 0; }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+  li { display: flex; gap: 6px; align-items: center; padding: 4px 6px; margin-bottom: 3px; background: #0f3460; border-radius: 4px; font-size: 13px; }
+  .good { color: #86efac; } .warn { color: #fcd34d; } .bad { color: #fca5a5; }
+  #toast { position: fixed; top: 14px; right: 14px; max-width: 440px; padding: 10px 14px; border-radius: 6px; display: none; z-index: 9; }
+  #toast.ok { background: #166534; } #toast.err { background: #7f1d1d; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Parking Lot Map</h1>
+<div class="layout">
+  <div class="stage">
+    <div class="tabs">
+      <button id="tab-live" class="on">Live</button>
+      <button id="tab-draw">Draw slots</button>
+      <button id="tab-camera">Calibrate camera</button>
+      <button id="refresh-bg" title="Re-fetch the camera pictures for the map background">Refresh background</button>
+    </div>
+    <div id="map-view">
+      <canvas id="map" width="800" height="600"></canvas>
+      <div class="hint">Red tint on the background: one camera pixel covers too much ground there, so cars in that area are not placed on the map.</div>
+    </div>
+    <div id="camera-view" hidden>
+      <canvas id="picture" width="640" height="360"></canvas>
+      <div class="hint">Click points on the <b>ground</b> in the picture, such as the corners of painted bays, then type where each one is on the lot in metres from your zero point (x to the right, y downwards). Use 6 or more points spread over the whole view; 8 or more also lets the system correct lens bend.</div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="panel" id="panel-live">
+      <h2>Cameras</h2><ul id="cameras"></ul>
+      <h2 style="margin-top:10px">Slots</h2><ul id="slots"></ul>
+    </div>
+    <div class="panel" id="panel-suggestions">
+      <h2>Suggested slots</h2>
+      <div class="hint">Places where cars repeatedly parked outside any slot. Nothing is added until you accept it.</div>
+      <ul id="suggestions"></ul>
+      <div class="hint" id="unused"></div>
+    </div>
+    <div class="panel" id="panel-draw" hidden>
+      <h2>Draw a slot</h2>
+      <div class="hint">Click the map to add corners (at least 3). Press Enter or double-click to finish, Esc to cancel.</div>
+      <div class="row"><input id="slot-id" class="grow" placeholder="slot id, e.g. A1"><input id="slot-label" class="grow" placeholder="label (optional)"></div>
+      <div class="row"><button id="slot-add" class="primary">Add slot</button><button id="slot-clear">Clear drawing</button></div>
+      <h2 style="margin-top:10px">Slots on the map</h2><ul id="slot-list"></ul>
+      <button id="slots-save" class="primary">Save slots</button>
+    </div>
+    <div class="panel" id="panel-camera" hidden>
+      <h2>Calibrate camera</h2>
+      <div class="row"><select id="camera-select" class="grow"></select>
+        <select id="ground-point" title="Which point of a vehicle box stands on the ground">
+          <option value="bottom">angled view</option><option value="center">looking straight down</option></select></div>
+      <ul id="points"></ul>
+      <div class="row"><button id="points-clear">Clear points</button><button id="camera-save" class="primary">Save camera</button></div>
+      <div class="hint" id="camera-result"></div>
+    </div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const map = $('map'), mctx = map.getContext('2d');
+const picture = $('picture'), pctx = picture.getContext('2d');
+let lot = { cameras: [], slots: [], bounds: [0, 0, 20, 15], configured_cameras: [] };
+let live = { cameras: [], vehicles: [], slots: [] };
+let suggestions = [];
+let backdrop = null;
+let slotsDraft = [];
+let drawing = [];
+let points = [];            // calibration points: {px, py, mx, my, error}
+let pictureImg = null;
+let mode = 'live';
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; }
+function toast(text, ok) {
+  const t = $('toast'); t.textContent = text; t.className = ok ? 'ok' : 'err'; t.style.display = 'block';
+  clearTimeout(t.timer); t.timer = setTimeout(() => { t.style.display = 'none'; }, 6000);
+}
+async function api(method, url, body) {
+  const resp = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'request failed (' + resp.status + ')');
+  return data;
+}
+
+// ---- map geometry: metres <-> canvas pixels ------------------------------------------------
+function scale() { return map.width / (lot.bounds[2] - lot.bounds[0]); }
+function toCanvas(p) { return [(p[0] - lot.bounds[0]) * scale(), (p[1] - lot.bounds[1]) * scale()]; }
+function clickToMetres(e) {
+  const r = map.getBoundingClientRect();
+  const cx = (e.clientX - r.left) * map.width / r.width, cy = (e.clientY - r.top) * map.height / r.height;
+  return [Math.round((cx / scale() + lot.bounds[0]) * 10) / 10, Math.round((cy / scale() + lot.bounds[1]) * 10) / 10];
+}
+function centre(poly) { return [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length]; }
+
+function text(str, x, y) {
+  mctx.font = '13px system-ui'; mctx.lineWidth = 3; mctx.strokeStyle = '#000'; mctx.fillStyle = '#fff';
+  mctx.strokeText(str, x, y); mctx.fillText(str, x, y);
+}
+function outline(poly, color, fill, dashed) {
+  if (poly.length < 2) return;
+  mctx.beginPath();
+  poly.forEach((p, i) => { const [x, y] = toCanvas(p); if (i) mctx.lineTo(x, y); else mctx.moveTo(x, y); });
+  if (poly.length > 2) mctx.closePath();
+  mctx.setLineDash(dashed ? [6, 4] : []); mctx.lineWidth = 2; mctx.strokeStyle = color; mctx.stroke(); mctx.setLineDash([]);
+  if (fill) { mctx.globalAlpha = 0.3; mctx.fillStyle = color; mctx.fill(); mctx.globalAlpha = 1; }
+}
+
+function drawMap() {
+  mctx.fillStyle = '#1e1e1e'; mctx.fillRect(0, 0, map.width, map.height);
+  if (backdrop) mctx.drawImage(backdrop, 0, 0, map.width, map.height);
+  const state = Object.fromEntries(live.slots.map((s) => [s.slot_id, s]));
+  for (const slot of (mode === 'draw' ? slotsDraft : lot.slots)) {
+    const s = state[slot.slot_id];
+    const color = mode === 'draw' || !s ? '#60a5fa' : s.stale ? '#fbbf24' : s.status === 'occupied' ? '#ef4444' : '#22c55e';
+    outline(slot.polygon, color, true);
+    const [x, y] = toCanvas(centre(slot.polygon));
+    text(slot.slot_id + (s && s.plate && mode !== 'draw' ? ' ' + s.plate : ''), x - 12, y + 4);
+  }
+  for (const sg of suggestions) { outline(sg.polygon, '#fde047', false, true); const [x, y] = toCanvas(centre(sg.polygon)); text('?', x - 3, y + 4); }
+  for (const cam of lot.cameras) for (const p of cam.map_points) { const [x, y] = toCanvas(p); mctx.fillStyle = '#c084fc'; mctx.fillRect(x - 3, y - 3, 6, 6); }
+  for (const v of live.vehicles) {
+    const [x, y] = toCanvas([v.x, v.y]);
+    mctx.beginPath(); mctx.arc(x, y, 7, 0, 2 * Math.PI); mctx.fillStyle = '#f8fafc'; mctx.fill(); mctx.lineWidth = 2; mctx.strokeStyle = '#000'; mctx.stroke();
+    text(v.plate || '#' + v.track_id, x + 10, y + 4);
+  }
+  if (drawing.length) {
+    outline(drawing, '#fbbf24', false);
+    for (const p of drawing) { const [x, y] = toCanvas(p); mctx.fillStyle = '#fbbf24'; mctx.fillRect(x - 3, y - 3, 6, 6); }
+  }
+}
+
+// ---- loading ---------------------------------------------------------------------------------
+function sizeCanvas(img) {
+  const w = lot.bounds[2] - lot.bounds[0], h = lot.bounds[3] - lot.bounds[1];
+  map.width = img ? img.naturalWidth : 800;
+  map.height = img ? img.naturalHeight : Math.round(800 * h / w);
+}
+function loadBackdrop() {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => { backdrop = img; sizeCanvas(img); resolve(); };
+    img.onerror = () => { backdrop = null; sizeCanvas(null); resolve(); };
+    img.src = '/api/map/background.png?t=' + Date.now();
+  });
+}
+async function refreshLot(withBackdrop) {
+  lot = await api('GET', '/api/map');
+  if (mode !== 'draw') slotsDraft = JSON.parse(JSON.stringify(lot.slots));
+  if (withBackdrop) await loadBackdrop(); else sizeCanvas(backdrop);
+  renderCameraSelect(); renderSlotList(); drawMap();
+}
+async function pollLive() {
+  try { live = await api('GET', '/api/map/live'); renderLive(); drawMap(); } catch (e) { /* the next poll will retry */ }
+}
+async function pollSuggestions() {
+  try {
+    const data = await api('GET', '/api/map/suggestions');
+    suggestions = data.suggestions;
+    renderSuggestions(data.unused_slots); drawMap();
+  } catch (e) { /* ignore */ }
+}
+
+// ---- side lists ------------------------------------------------------------------------------
+function renderLive() {
+  const cams = $('cameras'); cams.replaceChildren();
+  for (const c of live.cameras) {
+    const li = el('li'); li.append(el('span', c.camera_id, 'grow'), el('span', c.active ? 'live' : (c.age_sec === null ? 'no frames yet' : 'silent ' + c.age_sec + 's'), c.active ? 'good' : 'warn'));
+    cams.append(li);
+  }
+  const slots = $('slots'); slots.replaceChildren();
+  for (const s of live.slots) {
+    const li = el('li'); li.append(el('span', s.slot_id, 'grow'));
+    if (s.plate) li.append(el('span', s.plate));
+    li.append(el('span', s.stale ? 'occupied (camera silent)' : s.status, s.stale ? 'warn' : s.status === 'occupied' ? 'bad' : 'good'));
+    slots.append(li);
+  }
+}
+function renderSuggestions(unused) {
+  const list = $('suggestions'); list.replaceChildren();
+  for (const sg of suggestions) {
+    const li = el('li'); const id = el('input'); id.className = 'grow'; id.placeholder = 'slot id'; id.value = 'L' + (lot.slots.length + 1);
+    const accept = el('button', 'Accept'); accept.className = 'primary';
+    accept.onclick = async () => { try { await api('POST', '/api/map/suggestions/' + encodeURIComponent(sg.id) + '/accept', { slot_id: id.value }); toast('Slot added', true); await refreshLot(false); pollSuggestions(); } catch (e) { toast(e.message, false); } };
+    const reject = el('button', 'No');
+    reject.onclick = async () => { try { await api('POST', '/api/map/suggestions/' + encodeURIComponent(sg.id) + '/reject'); pollSuggestions(); } catch (e) { toast(e.message, false); } };
+    li.append(el('span', sg.visits + '×'), id, accept, reject); list.append(li);
+  }
+  $('unused').textContent = unused.length ? 'Not used for 30 days: ' + unused.join(', ') + ' (check these still exist).' : '';
+}
+function renderSlotList() {
+  const list = $('slot-list'); list.replaceChildren();
+  for (const slot of slotsDraft) {
+    const li = el('li'); const del = el('button', '✕');
+    del.onclick = () => { slotsDraft = slotsDraft.filter((s) => s !== slot); renderSlotList(); drawMap(); };
+    li.append(el('span', slot.slot_id + (slot.label ? ' (' + slot.label + ')' : ''), 'grow'), del); list.append(li);
+  }
+}
+
+// ---- tabs ------------------------------------------------------------------------------------
+function setMode(next) {
+  mode = next; drawing = [];
+  for (const m of ['live', 'draw', 'camera']) $('tab-' + m).classList.toggle('on', m === mode);
+  $('map-view').hidden = mode === 'camera'; $('camera-view').hidden = mode !== 'camera';
+  $('panel-live').hidden = mode !== 'live'; $('panel-suggestions').hidden = mode !== 'live';
+  $('panel-draw').hidden = mode !== 'draw'; $('panel-camera').hidden = mode !== 'camera';
+  if (mode === 'draw') { slotsDraft = JSON.parse(JSON.stringify(lot.slots)); renderSlotList(); }
+  if (mode === 'camera') loadPicture();
+  drawMap();
+}
+$('tab-live').onclick = () => setMode('live');
+$('tab-draw').onclick = () => setMode('draw');
+$('tab-camera').onclick = () => setMode('camera');
+$('refresh-bg').onclick = async () => { await refreshLot(true); toast('Background refreshed', true); };
+
+// ---- drawing slots ---------------------------------------------------------------------------
+map.addEventListener('click', (e) => {
+  if (mode !== 'draw') return;
+  const p = clickToMetres(e), last = drawing[drawing.length - 1];
+  if (last && Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.15) return;  // the second click of a double-click
+  drawing.push(p); drawMap();
+});
+map.addEventListener('dblclick', (e) => { e.preventDefault(); });
+document.addEventListener('keydown', (e) => {
+  if (mode !== 'draw') return;
+  if (e.key === 'Escape') { drawing = []; drawMap(); }
+  if (e.key === 'Enter' && document.activeElement.tagName !== 'INPUT') $('slot-id').focus();
+});
+$('slot-clear').onclick = () => { drawing = []; drawMap(); };
+$('slot-add').onclick = () => {
+  const id = $('slot-id').value.trim();
+  if (drawing.length < 3) return toast('Click at least 3 corners on the map first', false);
+  if (!id) return toast('Give the slot an id', false);
+  if (slotsDraft.some((s) => s.slot_id === id)) return toast('There is already a slot ' + id, false);
+  slotsDraft.push({ slot_id: id, label: $('slot-label').value.trim(), polygon: drawing });
+  drawing = []; $('slot-id').value = id.replace(/(\d+)$/, (n) => String(Number(n) + 1)); $('slot-label').value = '';
+  renderSlotList(); drawMap();
+};
+$('slots-save').onclick = async () => {
+  try { await api('PUT', '/api/map/slots', { slots: slotsDraft }); toast('Slots saved', true); await refreshLot(true); }
+  catch (e) { toast(e.message, false); }
+};
+
+// ---- calibrating a camera ----------------------------------------------------------------------
+function renderCameraSelect() {
+  const select = $('camera-select'), keep = select.value;
+  select.replaceChildren();
+  for (const id of lot.configured_cameras) { const o = el('option', id); o.value = id; select.append(o); }
+  if (keep && lot.configured_cameras.includes(keep)) select.value = keep;
+}
+function loadSaved() {
+  const saved = lot.cameras.find((c) => c.camera_id === $('camera-select').value);
+  points = saved ? saved.image_points.map((p, i) => ({ px: p[0], py: p[1], mx: saved.map_points[i][0], my: saved.map_points[i][1], error: saved.point_errors_m[i] })) : [];
+  if (saved) $('ground-point').value = saved.ground_point;
+  $('camera-result').textContent = saved ? resultText(saved) : '';
+  renderPoints();
+}
+function loadPicture() {
+  pictureImg = null; pctx.clearRect(0, 0, picture.width, picture.height);
+  const id = $('camera-select').value;
+  if (!id) return;
+  const img = new Image();
+  img.onload = () => { pictureImg = img; picture.width = img.naturalWidth; picture.height = img.naturalHeight; loadSaved(); drawPicture(); };
+  img.onerror = () => { loadSaved(); toast('No picture from ' + id + ' yet; is its detection service running?', false); };
+  img.src = '/api/map/cameras/' + encodeURIComponent(id) + '/snapshot?t=' + Date.now();
+}
+$('camera-select').onchange = loadPicture;
+function errorClass(e) { return e === undefined || e === null ? '' : e < 0.1 ? 'good' : e < 0.25 ? 'warn' : 'bad'; }
+function resultText(c) {
+  const worst = Math.max(...c.point_errors_m);
+  return 'Saved. Worst point is ' + worst.toFixed(2) + ' m off' + (c.distortion ? '; lens bend corrected (' + c.distortion + ')' : '') + '. Aim for under 0.10 m: re-click any point marked amber or red.';
+}
+function drawPicture() {
+  pctx.clearRect(0, 0, picture.width, picture.height);
+  if (pictureImg) pctx.drawImage(pictureImg, 0, 0);
+  points.forEach((p, i) => {
+    pctx.beginPath(); pctx.arc(p.px, p.py, 6, 0, 2 * Math.PI);
+    pctx.fillStyle = { good: '#22c55e', warn: '#fbbf24', bad: '#ef4444' }[errorClass(p.error)] || '#38bdf8'; pctx.fill(); pctx.lineWidth = 2; pctx.strokeStyle = '#000'; pctx.stroke();
+    pctx.font = 'bold 14px system-ui'; pctx.lineWidth = 3; pctx.strokeText(String(i + 1), p.px + 9, p.py - 6); pctx.fillStyle = '#fff'; pctx.fillText(String(i + 1), p.px + 9, p.py - 6);
+  });
+}
+function renderPoints() {
+  const list = $('points'); list.replaceChildren();
+  points.forEach((p, i) => {
+    const li = el('li'); li.append(el('span', '#' + (i + 1)));
+    const mx = el('input'), my = el('input');
+    for (const [input, key, label] of [[mx, 'mx', 'x m'], [my, 'my', 'y m']]) {
+      input.className = 'num'; input.type = 'number'; input.step = '0.01'; input.placeholder = label; input.value = p[key] === null ? '' : p[key];
+      input.oninput = () => { p[key] = input.value === '' ? null : Number(input.value); };
+    }
+    const del = el('button', '✕'); del.onclick = () => { points.splice(i, 1); renderPoints(); drawPicture(); };
+    li.append(mx, my, el('span', p.error === undefined ? '' : p.error.toFixed(2) + ' m', errorClass(p.error)), del); list.append(li);
+  });
+  drawPicture();
+}
+picture.addEventListener('click', (e) => {
+  const r = picture.getBoundingClientRect();
+  points.push({ px: Math.round((e.clientX - r.left) * picture.width / r.width * 10) / 10, py: Math.round((e.clientY - r.top) * picture.height / r.height * 10) / 10, mx: null, my: null });
+  renderPoints();
+});
+$('points-clear').onclick = () => { points = []; renderPoints(); };
+$('camera-save').onclick = async () => {
+  const id = $('camera-select').value;
+  if (!id) return toast('No camera is configured (CAMERA_URLS)', false);
+  if (points.some((p) => p.mx === null || p.my === null || Number.isNaN(p.mx) || Number.isNaN(p.my))) return toast('Type the x and y in metres for every point', false);
+  try {
+    const saved = await api('PUT', '/api/map/cameras/' + encodeURIComponent(id), {
+      image_points: points.map((p) => [p.px, p.py]), map_points: points.map((p) => [p.mx, p.my]),
+      ground_point: $('ground-point').value, image_width: picture.width, image_height: picture.height,
+    });
+    points.forEach((p, i) => { p.error = saved.point_errors_m[i]; });
+    $('camera-result').textContent = resultText(saved); renderPoints();
+    toast('Camera saved', true); await refreshLot(true);
+  } catch (e) { $('camera-result').textContent = e.message; toast(e.message, false); }
+};
+
+async function init() {
+  try { await refreshLot(true); } catch (e) { toast(e.message, false); }
+  pollLive(); pollSuggestions();
+  setInterval(pollLive, 1000); setInterval(pollSuggestions, 10000);
+}
+init();
+</script>
+</body>
+</html>
