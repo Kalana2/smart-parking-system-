@@ -59,6 +59,7 @@ class Config:
 	iou_threshold: float
 	cooldown_sec: float
 	stale_sec: float
+	max_jump_px_s: float
 
 
 def load_config():
@@ -84,4 +85,5 @@ def load_config():
 		iou_threshold=_get_float("IOU_THRESHOLD", "0.5", minimum=0.05, maximum=1),
 		cooldown_sec=_get_float("COOLDOWN_SEC", "10", minimum=0),
 		stale_sec=_get_float("STALE_SEC", "5", minimum=0.5),
+		max_jump_px_s=_get_float("MAX_JUMP_PX_S", "3000", minimum=100),  # faster than any vehicle: the id belongs to another one now
 	)

@@ -191,7 +191,15 @@ services:
       PORT: 8005
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/crash.detected.v1.json
+      MIN_MOVING_PX_S: ${MIN_MOVING_PX_S:-30}
+      SUDDEN_STOP_MIN_SPEED_PX_S: ${SUDDEN_STOP_MIN_SPEED_PX_S:-100}
+      VELOCITY_DROP_RATIO: ${VELOCITY_DROP_RATIO:-0.7}
+      WINDOW_SEC: ${WINDOW_SEC:-0.5}
+      HEADING_CHANGE_DEG: ${HEADING_CHANGE_DEG:-60}
+      IOU_THRESHOLD: ${CRASH_IOU_THRESHOLD:-0.5}
       COOLDOWN_SEC: ${CRASH_COOLDOWN_SEC:-10}
+      STALE_SEC: ${STALE_SEC:-5}
+      MAX_JUMP_PX_S: ${MAX_JUMP_PX_S:-3000}
       PYTHONUNBUFFERED: "1"
     ports:
       - "127.0.0.1:8005:8005"

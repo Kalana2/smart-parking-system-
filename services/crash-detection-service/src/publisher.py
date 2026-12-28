@@ -52,7 +52,7 @@ class Publisher:
 			raise ValueError(f"Event schema validation failed: {message}")
 
 	def publish(self, payload):
-		payload["event_id"] = str(uuid.uuid4())
+		payload["event_id"] = payload.get("event_id") or str(uuid.uuid4())  # kept across retries, so a duplicate can be recognised
 		self._validate(payload)
 		body = json.dumps(payload).encode("utf-8")
 		properties = pika.BasicProperties(

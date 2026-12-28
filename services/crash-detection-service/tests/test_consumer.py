@@ -18,7 +18,7 @@ def config():
 		consume_schema_path=str(SCHEMAS / "vehicle.detected.v1.json"),
 		publish_schema_path=str(SCHEMAS / "crash.detected.v1.json"),
 		min_moving_px_s=30, sudden_stop_min_speed_px_s=100, velocity_drop_ratio=0.7, window_sec=0.5,
-		heading_change_deg=60, iou_threshold=0.5, cooldown_sec=10, stale_sec=5,
+		heading_change_deg=60, iou_threshold=0.5, cooldown_sec=10, stale_sec=5, max_jump_px_s=3000,
 	)
 
 
@@ -86,3 +86,38 @@ def test_defaults_and_bad_settings(monkeypatch):
 	monkeypatch.setenv("VELOCITY_DROP_RATIO", "1.5")
 	with pytest.raises(ValueError):
 		load_config()
+
+
+def test_a_retried_alert_keeps_the_same_event_id():
+	class Channel:
+		def __init__(self):
+			self.ids, self.fail = [], True
+
+		def basic_publish(self, exchange, routing_key, body, properties):
+			self.ids.append(json.loads(body)["event_id"])
+			if self.fail:
+				raise RuntimeError("broker down")
+
+	class RealPublisher(Publisher):  # the real publish(): schema check, id, retry loop; only the connection is faked
+		def connect(self):
+			self.connection, self.channel = SimpleNamespace(is_closed=False), channel
+
+	cfg = config()
+	cfg.rabbitmq_retry_max, cfg.rabbitmq_retry_base_sec = 0, 0.1
+	cfg.rabbitmq_exchange, cfg.rabbitmq_publish_key = "events", "crash.detected.v1"
+	channel = Channel()
+	consumer = Consumer(cfg, RealPublisher(cfg))
+	feed(consumer, crash_frames())  # the publish fails: the alert stays queued
+	channel.fail = False
+	consumer._callback(None, None, None, frame(20, [(1, 300, 200), (2, 300, 200)]))  # retried with the next frame
+	assert len(channel.ids) == 2 and len(set(channel.ids)) == 1
+
+
+def test_a_timestamp_without_a_zone_is_refused():
+	publisher = FakePublisher(config())
+	consumer = Consumer(config(), publisher)
+	for i, vehicles in enumerate(crash_frames()):
+		body = json.loads(frame(i, vehicles))
+		body["timestamp"] = body["timestamp"].rstrip("Z")  # read as the host's local time, which may not be the camera's
+		consumer._callback(None, None, None, json.dumps(body).encode())
+	assert publisher.sent == []

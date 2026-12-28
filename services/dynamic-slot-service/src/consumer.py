@@ -1,5 +1,6 @@
 import json
 import time
+import uuid
 from datetime import datetime
 
 import pika
@@ -93,7 +94,7 @@ class Consumer:
 		for change in tracker.update(find_gaps(boxes), now):
 			self._unsent.append({
 				**change,
-				"event_id": "",
+				"event_id": str(uuid.uuid4()),
 				"timestamp": payload["timestamp"],
 				"camera_id": camera_id,
 				"stable_since": change["stable_since"].isoformat().replace("+00:00", "Z"),

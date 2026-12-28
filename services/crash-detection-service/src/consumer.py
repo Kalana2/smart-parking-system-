@@ -1,5 +1,6 @@
 import json
 import time
+import uuid
 from datetime import datetime
 
 import pika
@@ -15,7 +16,7 @@ class Consumer:
 		self.on_change = on_change
 		self.analyzer = MotionAnalyzer(
 			config.min_moving_px_s, config.sudden_stop_min_speed_px_s, config.velocity_drop_ratio, config.window_sec,
-			config.heading_change_deg, config.iou_threshold, config.cooldown_sec, config.stale_sec,
+			config.heading_change_deg, config.iou_threshold, config.cooldown_sec, config.stale_sec, config.max_jump_px_s,
 		)
 		self._unsent = []
 		self.validator = self._load_schema(config.consume_schema_path)
@@ -81,10 +82,13 @@ class Consumer:
 			print(f"[consumer] processing failed: {exc}")
 
 	def process(self, payload):
-		t = datetime.fromisoformat(payload["timestamp"]).timestamp()
+		stamp = datetime.fromisoformat(payload["timestamp"])
+		if stamp.tzinfo is None:
+			raise ValueError("timestamp has no time zone")  # it would be read as this host's local time
+		t = stamp.timestamp()
 		for alert in self.analyzer.update(payload["camera_id"], payload["vehicles"], t):
 			self._unsent.append({
-				"event_id": "",
+				"event_id": str(uuid.uuid4()),
 				"timestamp": payload["timestamp"],
 				"camera_id": alert["camera_id"],
 				"track_ids": alert["track_ids"],
