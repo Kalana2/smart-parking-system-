@@ -47,3 +47,4 @@ Ask the user to approve each remaining service's stack and features before writi
 One branch per service or feature, small commits (conventional: `feat:`, `fix:`, `chore:`, `docs:`), failing test
 first for each fix, merge with `--no-ff` after `kc` and a review pass. Never push unless asked. Commit with explicit
 paths, not `git add <directory>`.
+Never add a `Co-Authored-By` line, a "Generated with" line or any other AI attribution to commits or pull requests.
