@@ -9,7 +9,9 @@ from jsonschema import Draft202012Validator
 
 SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 sys.path.append(str(SRC_DIR))
+sys.path.append(str(Path(__file__).resolve().parent))
 
+from scene import make as scene_camera, to_pixel
 from slot_manager import SlotManager
 
 SLOT_A = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": ""}
@@ -175,3 +177,66 @@ def test_same_plate_on_two_cameras_is_one_car_at_its_latest_sighting(tmp_path):
 	manager.note_plate("cam_b", 3, "ABC1234")
 	[dot] = [v for v in manager.live(now=5)["vehicles"] if v["plate"] == "ABC1234"]
 	assert dot["camera_id"] == "cam_b"
+
+
+def strict_manager(tmp_path, **options):
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, **options)
+	manager.set_camera("cam_a", **CAMERA_POINTS)
+	manager.set_camera("cam_b", **CAMERA_B_POINTS)
+	manager.set_slots([SLOT_A, SLOT_B], now=0)
+	return manager
+
+
+def test_a_slot_changes_only_after_consecutive_confirming_frames(tmp_path):
+	manager = strict_manager(tmp_path, confirm_frames=3)
+	assert manager.process_vehicles([car(7)], "cam_a", now=1) == []
+	assert manager.process_vehicles([], "cam_a", now=2) == []  # a one-frame blip
+	assert manager.process_vehicles([car(7)], "cam_a", now=3) == []
+	assert manager.process_vehicles([car(7)], "cam_a", now=4) == []
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=5)) == [("A1", "occupied", 7, "cam_a")]
+	assert manager.process_vehicles([], "cam_a", now=6) == []  # one missed detection does not free it
+	assert manager.process_vehicles([car(7)], "cam_a", now=7) == []
+	assert manager.process_vehicles([], "cam_a", now=8) == []
+	assert manager.process_vehicles([], "cam_a", now=9) == []
+	assert statuses(manager.process_vehicles([], "cam_a", now=10)) == [("A1", "free", 7, "cam_a")]
+
+
+def test_frames_from_other_cameras_do_not_restart_the_count(tmp_path):
+	manager = strict_manager(tmp_path, confirm_frames=2)
+	manager.process_vehicles([car(7)], "cam_a", now=1)
+	manager.process_vehicles([], "cam_b", now=1.5)  # cam_b cannot see A1 and says nothing about it
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=2)) == [("A1", "occupied", 7, "cam_a")]
+
+
+def test_one_frame_where_a_dot_jumps_is_smoothed_away(tmp_path):
+	manager = strict_manager(tmp_path, smooth_frames=3)
+	manager.process_vehicles([car(7, x=150, y=50)], "cam_a", now=1)  # off the map's slots
+	manager.process_vehicles([car(7, x=150, y=50)], "cam_a", now=2)
+	assert manager.process_vehicles([car(7)], "cam_a", now=3) == []  # one frame inside the slot: median stays outside
+	assert statuses(manager.process_vehicles([car(7)], "cam_a", now=4)) == [("A1", "occupied", 7, "cam_a")]
+
+
+def test_detections_where_one_pixel_means_too_much_ground_are_ignored(tmp_path):
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, max_m_per_px=0.09)
+	camera = scene_camera()
+	manager.set_camera("cam", camera.image_points, camera.map_points, image_width=640, image_height=360)
+	manager.set_slots([{"slot_id": "NEAR", "polygon": [[3, 0], [7, 0], [7, 2], [3, 2]]},
+		{"slot_id": "FAR", "polygon": [[3, 13], [7, 13], [7, 15], [3, 15]]}], now=0)
+
+	def vehicle(ground, track_id):
+		px, py = to_pixel(ground)
+		return {"track_id": track_id, "class": "car", "bbox": [px - 10, py - 20, px + 10, py]}
+
+	near, far = vehicle([5, 1], 1), vehicle([5, 14], 2)
+	assert statuses(manager.process_vehicles([near], "cam", now=1)) == [("NEAR", "occupied", 1, "cam")]
+	assert manager.process_vehicles([near, far], "cam", now=2) == []  # FAR stays free: that car is too far to place
+	assert [v["track_id"] for v in manager.live(now=2)["vehicles"]] == [1]
+
+
+def test_camera_calibration_survives_a_restart(tmp_path):
+	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10)
+	camera = scene_camera(k1=-0.12)
+	saved = manager.set_camera("cam", camera.image_points, camera.map_points, image_width=640, image_height=360)
+	again = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10).get_map()["cameras"][0]
+	assert again["distortion"] == saved["distortion"] != 0
+	assert again["point_errors_m"] == saved["point_errors_m"]

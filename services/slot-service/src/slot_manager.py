@@ -4,9 +4,11 @@ import json
 import math
 import os
 import re
+import statistics
 import tempfile
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 
 from shapely import Point, Polygon
@@ -16,6 +18,10 @@ from mapping import MAX_ABS_M, CameraMap
 VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck", "bicycle"}
 NAME = re.compile(r"^[A-Za-z0-9_.-]{1,50}$")
 MAX_SLOTS = 500
+
+
+def _new_state():
+	return {"status": "free", "track_id": -1, "camera_id": "", "updated": 0, "streaks": {}, "absent": 0}
 
 
 def _iso(epoch):
@@ -44,9 +50,13 @@ def _slot(raw):
 
 
 class SlotManager:
-	def __init__(self, map_path, camera_timeout_sec):
+	def __init__(self, map_path, camera_timeout_sec, confirm_frames=1, smooth_frames=1, max_m_per_px=None):
 		self._path = map_path
 		self._camera_timeout = camera_timeout_sec
+		self._confirm = confirm_frames  # consecutive frames that must agree before a slot changes
+		self._smooth = smooth_frames  # a vehicle's position is the median of this many recent frames
+		self._max_m_per_px = max_m_per_px  # ignore vehicles where one pixel covers more ground than this
+		self._history = {}  # (camera_id, track_id) -> recent map positions
 		self._lock = threading.RLock()
 		self._cameras = {}  # camera_id -> CameraMap
 		self._slots = {}  # slot_id -> {"slot_id", "polygon", "label"}
@@ -72,12 +82,12 @@ class SlotManager:
 		for entry in raw.get("slots", []):
 			slot, shape = _slot(entry)
 			self._slots[slot["slot_id"]], self._shapes[slot["slot_id"]] = slot, shape
-			self._states[slot["slot_id"]] = {"status": "free", "track_id": -1, "camera_id": "", "updated": 0}
+			self._states[slot["slot_id"]] = _new_state()
 
 	def _save(self):
 		raw = {
 			"cameras": [
-				{k: c.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point")}
+				{k: c.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")}
 				for c in self._cameras.values()
 			],
 			"slots": list(self._slots.values()),
@@ -93,10 +103,10 @@ class SlotManager:
 		with self._lock:
 			return {"cameras": [c.to_dict() for c in self._cameras.values()], "slots": list(self._slots.values())}
 
-	def set_camera(self, camera_id, image_points, map_points, ground_point="bottom"):
+	def set_camera(self, camera_id, image_points, map_points, ground_point="bottom", image_width=0, image_height=0, distortion=None):
 		if not isinstance(camera_id, str) or not NAME.match(camera_id):
 			raise ValueError("camera_id must be 1-50 letters, digits, '_', '.' or '-'")
-		camera = CameraMap(camera_id, image_points, map_points, ground_point)
+		camera = CameraMap(camera_id, image_points, map_points, ground_point, image_width, image_height, distortion)
 		with self._lock:
 			self._cameras[camera_id] = camera
 			self._seen.pop(camera_id, None)  # old dots were projected with the old calibration
@@ -126,7 +136,7 @@ class SlotManager:
 			self._slots = {s["slot_id"]: s for s, _ in parsed}
 			self._shapes = {s["slot_id"]: shape for s, shape in parsed}
 			self._states = {
-				slot_id: self._states.get(slot_id) or {"status": "free", "track_id": -1, "camera_id": "", "updated": 0}
+				slot_id: self._states.get(slot_id) or _new_state()
 				for slot_id in self._slots
 			}
 			self._save()
@@ -151,11 +161,11 @@ class SlotManager:
 
 	def _free(self, slot_id, state, now):
 		event = self._event(slot_id, state, "free", now)  # names the vehicle that left
-		state.update(status="free", track_id=-1, camera_id="", updated=now)
+		state.update(status="free", track_id=-1, camera_id="", updated=now, streaks={}, absent=0)
 		return event
 
 	def _occupy(self, slot_id, state, camera_id, track_id, now):
-		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now)
+		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0)
 		return self._event(slot_id, state, "occupied", now)
 
 	def process_vehicles(self, vehicles, camera_id, now=None):
@@ -169,27 +179,43 @@ class SlotManager:
 			for vehicle in vehicles:
 				if vehicle["class"] not in VEHICLE_CLASSES:
 					continue
-				point = camera.project(*camera.ground_point_of(vehicle["bbox"]))
-				if point is not None:
-					dots.append({"track_id": vehicle["track_id"], "class": vehicle["class"], "x": point[0], "y": point[1]})
+				pixel = camera.ground_point_of(vehicle["bbox"])
+				if self._max_m_per_px is not None and camera.metres_per_pixel(*pixel) > self._max_m_per_px:
+					continue  # too far away to place on the map reliably
+				point = camera.project(*pixel)
+				if point is None:
+					continue
+				history = self._history.setdefault((camera_id, vehicle["track_id"]), deque(maxlen=self._smooth))
+				history.append(point)
+				x, y = statistics.median(p[0] for p in history), statistics.median(p[1] for p in history)
+				dots.append({"track_id": vehicle["track_id"], "class": vehicle["class"], "x": x, "y": y})
 			self._seen[camera_id] = {"at": now, "vehicles": dots}
 			in_frame = {v["track_id"] for v in vehicles}
-			# Track ids restart (video loop, restart), so a plate must not outlive its track in this camera.
+			# Track ids restart (video loop, restart), so nothing may outlive its track in this camera.
 			for key in [k for k in self._plates if k[0] == camera_id and k[1] not in in_frame]:
 				del self._plates[key]
+			for key in [k for k in self._history if k[0] == camera_id and k[1] not in in_frame]:
+				del self._history[key]
 
 			changes = []
 			for slot_id, shape in self._shapes.items():
 				inside = sorted(d["track_id"] for d in dots if shape.covers(Point(d["x"], d["y"])))
 				state = self._states[slot_id]
 				if state["status"] == "free":
-					if inside:
+					# Count this camera's consecutive frames with a vehicle inside; other cameras' frames do not reset it.
+					streak = state["streaks"][camera_id] = state["streaks"].get(camera_id, 0) + 1 if inside else 0
+					if streak >= self._confirm:
+						state["streaks"].clear()
 						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
 				elif state["camera_id"] == camera_id:
-					if not inside:
-						changes.append(self._free(slot_id, state, now))
-					elif state["track_id"] not in inside:
-						changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
+					if inside:
+						state["absent"] = 0
+						if state["track_id"] not in inside:
+							changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
+					else:
+						state["absent"] += 1
+						if state["absent"] >= self._confirm:
+							changes.append(self._free(slot_id, state, now))
 				elif inside and self._stale(state["camera_id"], now):
 					changes.append(self._occupy(slot_id, state, camera_id, inside[0], now))
 			return changes
