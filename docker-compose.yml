@@ -236,8 +236,13 @@ services:
       <<: *common-environment
       PORT: 3002
       NODE_ENV: production
+      EVENT_SCHEMA_DIR: /app/shared/events
+      GAP_TTL_SEC: ${GAP_TTL_SEC:-120}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS_AGGREGATOR:-localhost,127.0.0.1,[::1],aggregator-service}
     ports:
-      - "3002:3002"
+      - "127.0.0.1:${AGGREGATOR_PORT:-3002}:3002"  # no login here yet: the gateway will add it
+    volumes:
+      - ./shared:/app/shared:ro
     depends_on:
       rabbitmq:
         condition: service_healthy

@@ -84,6 +84,7 @@ services:
       NODE_ENV: development
     volumes:
       - ./services/aggregator-service:/app
+      - /app/node_modules  # keep the installed packages: the source mount would hide them
 
   history-service:
     environment:
