@@ -1,0 +1,39 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "slot.snapshot.v1",
+	"description": "Every slot on the lot map and its current status, sent by the slot service at start and periodically, so a reader can build the whole picture without having seen every change. A slot not listed is not on the map.",
+	"type": "object",
+	"additionalProperties": false,
+	"required": ["event_id", "timestamp", "slots"],
+	"properties": {
+		"event_id": { "type": "string", "format": "uuid" },
+		"timestamp": {
+			"description": "When the snapshot was taken",
+			"type": "string",
+			"format": "date-time"
+		},
+		"slots": {
+			"type": "array",
+			"maxItems": 500,
+			"items": {
+				"type": "object",
+				"additionalProperties": false,
+				"required": ["slot_id", "status", "camera_id", "updated"],
+				"properties": {
+					"slot_id": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,50}$" },
+					"status": { "type": "string", "enum": ["occupied", "free"] },
+					"camera_id": {
+						"description": "The camera holding an occupied slot; null when free",
+						"type": ["string", "null"],
+						"minLength": 1
+					},
+					"updated": {
+						"description": "The time of the slot's last change: the timestamp of its last slot.updated event, or 1970-01-01T00:00:00Z if it never changed",
+						"type": "string",
+						"format": "date-time"
+					}
+				}
+			}
+		}
+	}
+}

@@ -44,6 +44,8 @@ Ask the user to approve each remaining service's stack and features before writi
 
 ## Workflow
 
+Keep `docs/Smart_Parking_Technical_Guide.tex` (features, technologies, how they fit together, why) up to date in the same
+branch as each service or feature change, and rebuild it with `make docs`.
 One branch per service or feature, small commits (conventional: `feat:`, `fix:`, `chore:`, `docs:`), failing test
 first for each fix, merge with `--no-ff` after `kc` and a review pass. Never push unless asked. Commit with explicit
 paths, not `git add <directory>`.

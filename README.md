@@ -92,12 +92,12 @@ Detection + Tracking Service (YOLOv8 + DeepSORT)
     ↓ [vehicle.detected]
 RabbitMQ Event Broker
     ↓↓↓↓
-    ├→ Slot Service → [slot.updated]
+    ├→ Slot Service → [slot.updated, slot.snapshot]
     ├→ ANPR Service → [plate.detected] → Verification Service → [vehicle.verified]
     ├→ Dynamic Slot Service → [dynamic.slot.detected]
     └→ Crash Detection → [crash.detected]
     ↓
-Parking Aggregator (NestJS + Redis)
+Parking Aggregator (Express, live state in memory)
     ↓
 API Gateway (JWT Auth, Rate Limiting)
     ↓
@@ -134,7 +134,7 @@ Web Dashboard (React + WebSocket)
 | #   | Service                  | Port | Description                                                                            |
 | --- | ------------------------ | ---- | -------------------------------------------------------------------------------------- |
 | 6   | **Verification Service** | 3001 | Validates detected plates against registered vehicle database (Express + pg)           |
-| 7   | **Parking Aggregator**   | 3002 | Central brain — combines all service data into unified parking state (NestJS + Redis)  |
+| 7   | **Parking Aggregator**   | 3002 | Central brain — combines all service data into one live parking state (Express, in memory) |
 | 8   | **History Service**      | 3003 | Event store for all parking sessions, entries, exits, and alerts (Express + Sequelize) |
 | 9   | **API Gateway**          | 5000 | Single entry point with JWT auth, rate limiting, and route proxying (NestJS)           |
 
@@ -245,7 +245,7 @@ smart-parking-system/
 │   │   ├── Dockerfile
 │   │   └── package.json
 │   │
-│   ├── aggregator-service/                # Node.js — NestJS, Redis
+│   ├── aggregator-service/                # Node.js — Express, in-memory live state
 │   │   ├── src/
 │   │   │   ├── index.js
 │   │   │   ├── app.js
@@ -774,7 +774,7 @@ curl "http://localhost:5000/api/history/vehicle/ABC-1234" \
 - [ ] Dynamic slot detection
 - [ ] Crash detection module
 - [x] Vehicle verification service
-- [ ] Parking aggregator
+- [x] Parking aggregator
 - [ ] History service
 - [ ] API Gateway with JWT auth
 - [ ] React dashboard (Admin + User)

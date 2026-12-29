@@ -59,11 +59,14 @@ class Config:
 	rabbitmq_consume_key: str
 	rabbitmq_plate_key: str
 	rabbitmq_publish_key: str
+	rabbitmq_snapshot_key: str
 	rabbitmq_retry_max: int
 	rabbitmq_retry_base_sec: float
 	consume_schema_path: str
 	plate_schema_path: str
 	publish_schema_path: str
+	snapshot_schema_path: str
+	snapshot_interval_sec: float
 	map_path: str
 	learner_path: str
 	state_path: str
@@ -89,11 +92,14 @@ def load_config():
 		rabbitmq_consume_key=os.getenv("RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"),
 		rabbitmq_plate_key=os.getenv("RABBITMQ_PLATE_KEY", "plate.detected.v1"),
 		rabbitmq_publish_key=os.getenv("RABBITMQ_PUBLISH_KEY", "slot.updated.v1"),
+		rabbitmq_snapshot_key=os.getenv("RABBITMQ_SNAPSHOT_KEY", "slot.snapshot.v1"),
 		rabbitmq_retry_max=_get_int("RABBITMQ_RETRY_MAX", "5", minimum=0),
 		rabbitmq_retry_base_sec=_get_float("RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1),
 		consume_schema_path=_get_env("EVENT_SCHEMA_CONSUME_PATH", "/app/shared/events/vehicle.detected.v1.json"),
 		plate_schema_path=_get_env("EVENT_SCHEMA_PLATE_PATH", "/app/shared/events/plate.detected.v1.json"),
 		publish_schema_path=_get_env("EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/slot.updated.v1.json"),
+		snapshot_schema_path=_get_env("EVENT_SCHEMA_SNAPSHOT_PATH", "/app/shared/events/slot.snapshot.v1.json"),
+		snapshot_interval_sec=_get_float("SNAPSHOT_INTERVAL_SEC", "60", minimum=5),
 		map_path=_get_env("MAP_PATH", "/app/data/map.json"),
 		learner_path=_get_env("LEARNER_PATH", "/app/data/learner.json"),
 		state_path=_get_env("STATE_PATH", "/app/data/state.json"),

@@ -11,6 +11,7 @@ class Publisher:
 	def __init__(self, config):
 		self.config = config
 		self.validator = self._load_schema(config.publish_schema_path)
+		self.snapshot_validator = self._load_schema(config.snapshot_schema_path)
 		self.connection = None
 		self.channel = None
 		self._lock = threading.Lock()  # the consumer thread and the API both publish
@@ -45,19 +46,23 @@ class Publisher:
 		if self.connection and self.connection.is_open:
 			self.connection.close()
 
-	def _validate(self, payload):
-		errors = sorted(self.validator.iter_errors(payload), key=lambda e: e.path)
+	def _validate(self, payload, validator):
+		errors = sorted(validator.iter_errors(payload), key=lambda e: e.path)
 		if errors:
 			message = "; ".join(err.message for err in errors)
 			raise ValueError(f"Event schema validation failed: {message}")
 
 	def publish(self, payload):
 		with self._lock:
-			self._publish(payload)
+			self._publish(payload, self.validator, self.config.rabbitmq_publish_key)
 
-	def _publish(self, payload):
+	def publish_snapshot(self, payload):
+		with self._lock:
+			self._publish(payload, self.snapshot_validator, self.config.rabbitmq_snapshot_key)
+
+	def _publish(self, payload, validator, routing_key):
 		payload["event_id"] = str(uuid.uuid4())
-		self._validate(payload)
+		self._validate(payload, validator)
 		body = json.dumps(payload).encode("utf-8")
 		properties = pika.BasicProperties(
 			content_type="application/json",
@@ -70,7 +75,7 @@ class Publisher:
 					self.connect()
 				self.channel.basic_publish(
 					exchange=self.config.rabbitmq_exchange,
-					routing_key=self.config.rabbitmq_publish_key,
+					routing_key=routing_key,
 					body=body,
 					properties=properties,
 				)

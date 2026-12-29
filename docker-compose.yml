@@ -132,6 +132,8 @@ services:
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PLATE_PATH: /app/shared/events/plate.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/slot.updated.v1.json
+      EVENT_SCHEMA_SNAPSHOT_PATH: /app/shared/events/slot.snapshot.v1.json
+      SNAPSHOT_INTERVAL_SEC: ${SNAPSHOT_INTERVAL_SEC:-60}
       CAMERA_URLS: ${CAMERA_URLS:-cam_01=http://detection-service:8001}
       CONFIRM_FRAMES: ${CONFIRM_FRAMES:-3}
       SMOOTH_FRAMES: ${SMOOTH_FRAMES:-5}
@@ -236,12 +238,16 @@ services:
       <<: *common-environment
       PORT: 3002
       NODE_ENV: production
+      EVENT_SCHEMA_DIR: /app/shared/events
+      GAP_TTL_SEC: ${GAP_TTL_SEC:-21600}
+      VEHICLE_TTL_SEC: ${VEHICLE_TTL_SEC:-3600}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS_AGGREGATOR:-localhost,127.0.0.1,[::1],aggregator-service}
     ports:
-      - "3002:3002"
+      - "127.0.0.1:${AGGREGATOR_PORT:-3002}:3002"  # no login here yet: the gateway will add it
+    volumes:
+      - ./shared:/app/shared:ro
     depends_on:
       rabbitmq:
-        condition: service_healthy
-      redis:
         condition: service_healthy
 
   history-service:
