@@ -129,7 +129,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			return lot()
 		except ValueError as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 
 	@app.put("/api/map/cameras/{camera_id}")
 	def put_camera(camera_id: str, data: dict):
@@ -139,7 +139,7 @@ def create_app(config, publisher, start_consumer=True):
 				data.get("image_width", 0), data.get("image_height", 0), data.get("distortion"),
 			)
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 
 	@app.delete("/api/map/cameras/{camera_id}")
 	def delete_camera(camera_id: str):
@@ -151,7 +151,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			manager.set_slots(data["slots"])
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		return lot()
 
 	@app.get("/api/map/live")
@@ -173,7 +173,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			manager.add_slot({"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])})
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		return lot()
 
 	@app.post("/api/map/suggestions/{suggestion_id}/reject")
@@ -206,7 +206,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			bounds = map_bounds(current)
 		except ValueError as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		layers = []
 		for entry in current["cameras"]:
 			jpeg = fetch_picture(entry["camera_id"])  # outside any lock; a dead camera just leaves a blank patch

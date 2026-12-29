@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from preprocessor import clamp_bbox, crop, prepare_for_ocr
 

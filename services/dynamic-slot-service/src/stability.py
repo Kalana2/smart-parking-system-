@@ -13,7 +13,7 @@ class GapTracker:
 		self._gaps = []
 
 	def _matches(self, a, b):
-		return all(abs(p - q) <= self.tolerance_px for p, q in zip(a, b))
+		return all(abs(p - q) <= self.tolerance_px for p, q in zip(a, b, strict=True))
 
 	def _change(self, gap, status):
 		return {

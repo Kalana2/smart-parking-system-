@@ -1,7 +1,6 @@
 """Defences against forged frames and damaged data files (security review, 2026-12-29)."""
 import json
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,7 +92,7 @@ def test_a_snapshot_is_tried_once_and_never_holds_the_lock_through_retries(tmp_p
 	publisher.connection, publisher.channel = SimpleNamespace(is_closed=False), Channel()
 	slept = []
 	monkeypatch.setattr("publisher.time.sleep", slept.append)
-	with pytest.raises(Exception):
+	with pytest.raises(RuntimeError):
 		publisher.publish_snapshot(make_manager(tmp_path, slots=[SLOT_A]).snapshot(now=1))
 	assert publisher.channel.calls == 1 and slept == []
 

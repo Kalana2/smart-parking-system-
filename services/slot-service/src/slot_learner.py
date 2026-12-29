@@ -96,7 +96,10 @@ class SlotLearner:
 			keys_now = {key for _, _, key in points}
 			used = set()
 			for x, y, key in points:
-				near = lambda s: math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M
+
+				def near(s, x=x, y=y):
+					return math.dist((s["x"], s["y"]), (x, y)) <= STAY_RADIUS_M
+
 				# Only the same vehicle extends a stay, so cars passing the spot one after another never add up to a parked one.
 				stay = next((s for s in self._stays if s["key"] == key and near(s)), None)
 				if stay is None:  # unless a tracker has just renumbered the car that was sitting here
