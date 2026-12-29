@@ -5,9 +5,9 @@ dashboard and the API gateway.
 
 | Event read | What it changes |
 |---|---|
-| `slot.updated.v1` | the status of one marked slot, keyed by (`camera_id`, `slot_id`) |
+| `slot.updated.v1` | the status of one marked slot, keyed by `slot_id` (ids are lot-wide; `camera_id` is the camera holding it now) |
 | `dynamic.slot.detected.v1` | a free or taken gap between parked cars, keyed by (`camera_id`, `slot_id`) |
-| `vehicle.verified.v1` | whether a vehicle, keyed by (`camera_id`, `track_id`), is registered. **The plate is not kept** |
+| `vehicle.verified.v1` | whether a vehicle, keyed by (`camera_id`, `track_id`), is registered. **The plate is not kept, not even in memory** |
 | `crash.detected.v1` | the list of recent crash alerts |
 
 ## API
@@ -19,7 +19,7 @@ in `ALLOWED_HOSTS` are served (421 otherwise; `/healthz` always answers).
 |---|---|---|
 | `GET` | `/summary` | `{ updated_at, slots: { total, occupied, free, by_camera }, free_gaps: { total, by_fit }, vehicles: { registered, unregistered }, crashes: { recent } }` |
 | `GET` | `/slots` | `{ slots: [slot.updated events] }`, the latest per slot |
-| `GET` | `/gaps` | `{ gaps: [dynamic.slot.detected events] }`, free gaps seen in the last `GAP_TTL_SEC` |
+| `GET` | `/gaps` | `{ gaps: [dynamic.slot.detected events] }`, the gaps free now |
 | `GET` | `/alerts` | `{ crashes: [newest first], unregistered_vehicles: [{ camera_id, track_id, timestamp }] }` |
 | `GET` | `/healthz`, `/readyz` | `/readyz` is 503 while the broker is not connected |
 
@@ -30,15 +30,22 @@ in `ALLOWED_HOSTS` are served (421 otherwise; `/healthz` always answers).
   the work is in memory, so a retry could only repeat a bad message.
 - **Idempotent and ordered by event time**: a redelivered event changes nothing, and an event older than the one held
   for the same key is ignored, so a late message cannot move a slot back.
-- A gap is announced only while it exists; nothing says it closed. A gap not seen again for `GAP_TTL_SEC` (120) is
-  dropped.
-- Bounded memory: at most `MAX_ALERTS` (50) crashes and `MAX_VEHICLES` (5000) vehicles, the oldest dropped first.
+- A slot can move from one camera to another (a handover) without a `free` from the first: it is one slot, counted
+  under the camera that sent its latest event.
+- A gap is announced `free` once and `taken` when it goes; it is free until then. In case a `taken` was lost (the
+  dynamic-slot service restarted), a gap is also dropped `GAP_TTL_SEC` (6 hours) after its last event.
+- A vehicle counts, and an unregistered one is listed in `/alerts`, for `VEHICLE_TTL_SEC` (1 hour) after it was last
+  verified.
+- Bounded memory: at most `MAX_ALERTS` (50) crashes and `MAX_VEHICLES` (5000) vehicles, the oldest dropped first;
+  expired entries are removed on every event, not only when someone reads.
+- `updated_at` is the time of the last event that changed something.
 
 ## Limits
 
-- **State lives in the process.** After a restart the picture is empty until events arrive again. A slot whose status
-  does not change sends no new event, so it stays unknown until it does. The durable queue only replays what arrived
-  while the service was down.
+- **Slots it has not heard about are missing.** The slot service sends an event only when a slot changes, so the
+  totals cover only slots that changed since the aggregator started; after a restart the picture is empty and
+  `/readyz` still says ready. A slot removed from the map while free is never removed here. Fixing this needs the slot
+  service to send its full state, which is still to be decided.
 - One instance only: the queue hands each message to one consumer, so two copies would each see only part of the events.
 
 ## Settings

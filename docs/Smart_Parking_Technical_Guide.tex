@@ -252,16 +252,20 @@ learn only what they need.}
 \begin{itemize}
   \item Each event is checked against the schema of its routing key. An event older than the one held for the same
         key is ignored, and a repeated one changes nothing, so redelivery and late messages are harmless.
-  \item A gap that is not seen again for \code{GAP_TTL_SEC} is dropped, because nothing announces that a gap closed
-        when the cars around it leave.
-  \item Memory is bounded: at most \code{MAX_ALERTS} crashes and \code{MAX_VEHICLES} vehicles, the oldest dropped first.
+  \item A slot is keyed by its id alone: ids are unique across the lot, and the slot service hands a slot from one
+        camera to another without freeing it on the first.
+  \item A gap is free from its \code{free} event until its \code{taken} event. \code{GAP_TTL_SEC} (6 hours) only
+        clears a gap whose \code{taken} was lost. A verified vehicle counts for \code{VEHICLE_TTL_SEC} (1 hour).
+  \item Memory is bounded: at most \code{MAX_ALERTS} crashes and \code{MAX_VEHICLES} vehicles, the oldest dropped first,
+        and expired entries are removed on every event.
   \item \textbf{Plates are not kept at all}: vehicles are known only by (\code{camera_id}, \code{track_id}) and whether
         they are registered, so the public picture cannot leak them.
 \end{itemize}
 \why{the dashboard and gateway need one place to ask ``what is the lot like now'' instead of reading six event streams.
 Keeping it in memory is the simplest store that answers that fast.}
-\textbf{Limit:} after a restart the picture starts empty and fills as events arrive; a slot that does not change sends
-no new event, so it stays unknown until it does. One instance only.
+\textbf{Limit:} the slot service sends an event only when a slot changes, so the totals cover only slots that changed
+since the aggregator started, and a restart empties them. Closing this needs the slot service to publish its full state.
+One instance only.
 
 \subsection{Planned: history, api-gateway, dashboard}
 History (port 3003) will store sessions and alerts in PostgreSQL; the gateway (port 5000) will add JWT login and be the
