@@ -1,22 +1,29 @@
 'use strict';
 
-// The schema's date-time format accepts forms Date.parse does not: a leap second (23:59:60) and an offset without
-// minutes (+05). Both are normalised first; an event whose time still cannot be read counts as the newest, so it can
-// never freeze a key by beating every later event.
-const RFC3339 = /^(\d{4}-\d\d-\d\d)[Tt ](\d\d:\d\d):(\d\d)(\.\d+)?([Zz]|[+-]\d\d(?::?\d\d)?)$/;
+const crypto = require('node:crypto');
+
+// The schema's date-time format accepts forms Date.parse does not: a leap second (23:59:60), an offset without
+// minutes (+05), any whitespace between date and time. They are normalised first; a time that still cannot be read
+// is NaN, and newer() lets such an event replace and be replaced, so it can never freeze a key.
+const RFC3339 = /^(\d{4}-\d\d-\d\d)[Tt\s](\d\d:\d\d):(\d\d)(\.\d+)?([Zz]|[+-]\d\d(?::?\d\d)?)$/;
 function at(e) {
   const m = RFC3339.exec(e.timestamp);
-  if (!m) return Infinity;
+  if (!m) return NaN;
   const [, date, hm, sec, frac = '', zone] = m;
   let offset = zone.toUpperCase();
   if (offset !== 'Z') offset = `${offset.slice(0, 3)}:${offset.slice(3).replace(':', '') || '00'}`;
   const ms = Date.parse(`${date}T${hm}:${sec === '60' ? '59.999' : sec + frac}${offset}`);
-  return Number.isNaN(ms) ? Infinity : ms;
+  return ms;
 }
 
-// A later event wins; the same event again (a redelivery: same event_id and time) changes nothing.
-const same = (a, b) => a.event_id === b.event_id && a.timestamp === b.timestamp;
-const newer = (old, e) => !old || (!same(old, e) && at(e) >= at(old));
+// A later (or equally late) event wins. Exact repeats never get this far: apply() drops them first.
+function newer(old, e) {
+  if (!old) return true;
+  const a = at(e);
+  const b = at(old);
+  return Number.isNaN(a) || Number.isNaN(b) || a >= b;
+}
+const byTime = (x, y) => (at(x) || 0) - (at(y) || 0);
 
 // Drops entries older than ttlMs from a Map of { seenAt } values kept in insertion (= seen) order.
 function prune(map, now, ttlMs, onDrop = () => {}) {
@@ -46,7 +53,10 @@ function createState({
   const gaps = new Map(); // (camera, gap) -> { event, seenAt }
   const expired = new Map(); // (camera, gap) -> the last event of a gap that timed out, so a late older one cannot revive it
   const vehicles = new Map(); // (camera, track) -> { camera_id, track_id, timestamp, registered, vehicle_type, event_id, seenAt }
-  const crashes = []; // newest last
+  const crashes = []; // ordered by event time, newest last
+  // Hashes of recent events. A redelivery is byte-for-byte the same event: it must change nothing even after the
+  // entry it set was evicted or expired, when nothing else would recognise it.
+  const seen = new Set();
   let updatedAt = null;
 
   const handlers = {
@@ -78,8 +88,9 @@ function createState({
     'crash.detected.v1'(e) {
       if (crashes.some((c) => c.event_id === e.event_id)) return false;
       // Once the list is full, an alert older than all it holds was already dropped (or would be at once): keep it out.
-      if (crashes.length >= maxAlerts && crashes.every((c) => at(e) < at(c))) return false;
+      if (crashes.length >= maxAlerts && crashes.every((c) => byTime(e, c) < 0)) return false;
       crashes.push(e);
+      crashes.sort(byTime); // alerts from several cameras, or a redelivery, can arrive out of order
       if (crashes.length > maxAlerts) crashes.shift();
       return true;
     },
@@ -107,6 +118,11 @@ function createState({
     // Returns true when the event changed the state.
     apply(routingKey, event) {
       if (!Object.hasOwn(handlers, routingKey)) return false;
+      const hash = crypto.createHash('sha1').update(routingKey).update(JSON.stringify(event)).digest('base64');
+      if (seen.has(hash)) return false;
+      seen.add(hash);
+      // shortcut: remembers the last 20000 events; a redelivery arriving after that many newer ones is applied again.
+      if (seen.size > 20000) seen.delete(seen.values().next().value);
       expire(); // on every write too, so memory stays bounded when nobody reads
       const changed = handlers[routingKey](event);
       if (changed) updatedAt = new Date(now()).toISOString();
