@@ -51,8 +51,11 @@ def maybe_snapshot(outbox, publisher, manager, last, now, interval):
 		return last
 	try:
 		publisher.publish_snapshot(manager.snapshot())
+	except ValueError as exc:  # invalid: it will be just as invalid in a second, so wait a whole interval
+		print(f"[slots] snapshot is invalid, next try in {interval:g} s: {str(exc)[:200]}")
+		return now
 	except Exception as exc:
-		print(f"[slots] snapshot not sent, will retry: {exc}")
+		print(f"[slots] snapshot not sent, will retry: {str(exc)[:200]}")
 		return last
 	return now
 

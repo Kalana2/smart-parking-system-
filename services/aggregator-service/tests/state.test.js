@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createState } = require('../src/services/state');
 
-const { slot, gap, verified, crash } = require('./helpers');
+const { slot, gap, verified, crash, LATER } = require('./helpers');
 
 test('a slot takes the latest status and the summary counts it', () => {
   const s = createState();
@@ -33,7 +33,7 @@ test('a slot handed to another camera is one slot, held by the new camera, then 
 
 test('a free gap counts by fit, a taken one does not, and an unseen one expires', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   s.apply('dynamic.slot.detected.v1', gap());
   s.apply('dynamic.slot.detected.v1', gap({ slot_id: 'g2', vehicle_fit: 'van' }));
   s.apply('dynamic.slot.detected.v1', gap({ slot_id: 'g3', status: 'taken' }));
@@ -44,7 +44,7 @@ test('a free gap counts by fit, a taken one does not, and an unseen one expires'
 
 test('a repeated sighting keeps a gap alive', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   s.apply('dynamic.slot.detected.v1', gap());
   clock = 900;
   s.apply('dynamic.slot.detected.v1', gap({ timestamp: '2026-12-29T10:00:01Z' }));
@@ -104,7 +104,7 @@ test('the same gap id on two cameras is two gaps', () => {
 
 test('a gap lasts through its TTL and is gone one millisecond later', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   s.apply('dynamic.slot.detected.v1', gap());
   clock = 1000;
   assert.equal(s.gaps().length, 1);
@@ -121,7 +121,7 @@ test('a crash resent with a new timestamp is still listed once', () => {
 
 test('a refreshed gap does not keep an older one behind it from expiring', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   s.apply('dynamic.slot.detected.v1', gap());
   s.apply('dynamic.slot.detected.v1', gap({ slot_id: 'g2' }));
   clock = 900;

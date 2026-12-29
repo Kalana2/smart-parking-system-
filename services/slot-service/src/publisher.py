@@ -57,10 +57,12 @@ class Publisher:
 			self._publish(payload, self.validator, self.config.rabbitmq_publish_key)
 
 	def publish_snapshot(self, payload):
+		# One try only: the next one is due soon anyway, and retrying here would hold the lock the slot events need.
 		with self._lock:
-			self._publish(payload, self.snapshot_validator, self.config.rabbitmq_snapshot_key)
+			self._publish(payload, self.snapshot_validator, self.config.rabbitmq_snapshot_key, retries=0)
 
-	def _publish(self, payload, validator, routing_key):
+	def _publish(self, payload, validator, routing_key, retries=None):
+		retries = self.config.rabbitmq_retry_max if retries is None else retries
 		payload["event_id"] = str(uuid.uuid4())
 		self._validate(payload, validator)
 		body = json.dumps(payload).encode("utf-8")
@@ -82,7 +84,7 @@ class Publisher:
 				return
 			except Exception as exc:
 				attempt += 1
-				if attempt > self.config.rabbitmq_retry_max:
+				if attempt > retries:
 					raise RuntimeError(
 						"RabbitMQ publish failed after retries"
 					) from exc

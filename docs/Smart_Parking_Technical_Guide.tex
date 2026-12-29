@@ -288,6 +288,10 @@ is built.
         cannot reach them through a DNS name it controls (DNS rebinding).
   \item \textbf{Input is checked at every edge:} schemas on events, size limits on messages (64\,KB) and request bodies,
         parameterised SQL, fixed page sizes.
+  \item \textbf{Forged events are contained.} Anyone who can publish to the broker can send a valid but hostile
+        event, and today every service shares one broker login. So ids are limited to 50 characters, events dated more
+        than five minutes ahead are refused (a year-9999 event would otherwise outrank every real one until a restart),
+        and every in-memory list has a cap. A login per service on the broker is still to do.
   \item Secrets come from the environment (\code{.env}, never committed); the defaults are for development only.
 \end{itemize}
 

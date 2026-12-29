@@ -18,4 +18,7 @@ const crash = (over = {}) => ({
   track_ids: [1, 2], severity: 'high', location: [5, 5], reason: 'overlap', ...over,
 });
 
-module.exports = { slot, gap, verified, crash };
+// A fixed "now" after every fixture time: events dated past now() + 5 minutes are ignored as forged.
+const LATER = Date.parse('2028-01-01T00:00:00Z');
+
+module.exports = { slot, gap, verified, crash, LATER };

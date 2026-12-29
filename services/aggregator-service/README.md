@@ -40,6 +40,11 @@ in `ALLOWED_HOSTS` are served (421 otherwise; `/healthz` always answers).
 - Bounded memory: at most `MAX_ALERTS` (50) crashes and `MAX_VEHICLES` (5000) vehicles, the oldest dropped first;
   expired entries are removed on every event, not only when someone reads.
 - `updated_at` is the time of the last event that changed something.
+- **Against forged events** (anyone who can publish to the broker): ids over 50 characters are dropped, an event dated
+  more than 5 minutes ahead of this service's clock is ignored (it would otherwise outrank every real one until a
+  restart), times over 40 characters are dropped, and there are at most 1000 slots (plus those a snapshot lists) and
+  5000 gaps. Within the 5-minute allowance a forged event can still hide a slot change or crash alerts for up to
+  5 minutes; only per-service broker logins close that.
 
 ## Limits
 

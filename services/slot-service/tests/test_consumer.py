@@ -33,7 +33,7 @@ class FakePublisher(Publisher):
 		super().__init__(SimpleNamespace(publish_schema_path=cfg.publish_schema_path, snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"), rabbitmq_publish_key="slot.updated.v1", rabbitmq_snapshot_key="slot.snapshot.v1"))
 		self.sent, self.fail = [], False
 
-	def _publish(self, payload, validator, routing_key):
+	def _publish(self, payload, validator, routing_key, retries=None):
 		if self.fail:
 			raise RuntimeError("broker down")
 		payload["event_id"] = "b3e1a8af-4ae5-43da-9a0e-fb08e758b818"
