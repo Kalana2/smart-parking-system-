@@ -50,3 +50,25 @@ test('an unknown Host is refused, but /healthz always answers', async (t) => {
   assert.equal(await s.withHost('/summary', 'localhost:3002'), 200);
   assert.equal((await s.get('/nope')).status, 404);
 });
+
+test('no endpoint shows a plate', async (t) => {
+  const s = await serve();
+  t.after(s.close);
+  for (const p of ['/summary', '/slots', '/gaps', '/alerts', '/healthz', '/readyz', '/ABC']) {
+    assert.doesNotMatch(JSON.stringify((await s.get(p)).body), /ABC1234|plate/i, p);
+  }
+});
+
+test('the Host check covers every endpoint and matches whole names only', async (t) => {
+  const s = await serve();
+  t.after(s.close);
+  for (const p of ['/summary', '/slots', '/gaps', '/alerts', '/readyz', '/nope']) {
+    assert.equal(await s.withHost(p, 'evil.example'), 421, p);
+  }
+  for (const host of ['localhost.evil.example', 'evil.example:80', 'localhost@evil.example', 'localhost.', '127.0.0.1.nip.io']) {
+    assert.equal(await s.withHost('/slots', host), 421, `"${host}"`);
+  }
+  for (const host of ['LOCALHOST', '127.0.0.1:1', '[::1]:3002', 'aggregator-service:3002']) {
+    assert.equal(await s.withHost('/slots', host), 200, host);
+  }
+});

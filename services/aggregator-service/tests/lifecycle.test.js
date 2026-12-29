@@ -60,6 +60,7 @@ test('expired entries are dropped on writes too, with nobody reading', () => {
   clock = 5000;
   s.apply('vehicle.verified.v1', verified({ track_id: 99 }));
   // Only the newest write is left: read through a fresh clock that would not expire anything else.
+  clock = 0; // without this the reads below expire the old entries themselves, and the test cannot fail
   assert.equal(s.unregistered().length, 1);
   assert.equal(s.gaps().length, 0);
 });

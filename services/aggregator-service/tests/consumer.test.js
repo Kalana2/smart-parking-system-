@@ -34,3 +34,37 @@ test('not JSON, oversized, or an unexpected key is dropped', () => {
   assert.equal(run('slot.updated.v1', Buffer.alloc(70 * 1024, 32)).result, 'dropped');
   assert.equal(run('plate.detected.v1', slot()).result, 'dropped');
 });
+
+test('the size limit is exactly 64 KiB', () => {
+  const padded = (size) => JSON.stringify(slot()).padEnd(size, ' '); // still valid JSON, so only the size can drop it
+  assert.equal(run('slot.updated.v1', padded(64 * 1024)).result, 'applied');
+  assert.equal(run('slot.updated.v1', padded(64 * 1024 + 1)).result, 'dropped');
+});
+
+test('each key is validated against its own schema, and a drop is logged without touching the state', () => {
+  const events = { 'slot.updated.v1': slot(), 'dynamic.slot.detected.v1': gap(), 'vehicle.verified.v1': verified(), 'crash.detected.v1': crash() };
+  for (const key of Object.keys(events)) {
+    const others = Object.entries(events).filter(([other]) => other !== key).map(([, event]) => event);
+    for (const body of [...others, 'null', '[]', '1', '""', '']) {
+      const { result, logs, state } = run(key, body);
+      assert.equal(result, 'dropped', `${key} ${JSON.stringify(body)}`);
+      assert.equal(logs.length, 1);
+      assert.equal(state.summary().updated_at, null);
+    }
+  }
+});
+
+test('a rejected event never puts its plate in the log', () => {
+  const bodies = [
+    verified({ plate_number: 'abc 1234' }), // breaks the pattern
+    verified({ ABC1234: 1 }), // the plate as an unexpected property name
+    verified({ timestamp: 'ABC1234' }),
+    '{"plate_number":"ABC1234",', // not JSON: the parser's message quotes the input
+    'ABC1234',
+  ];
+  for (const body of bodies) {
+    const { result, logs } = run('vehicle.verified.v1', body);
+    assert.equal(result, 'dropped');
+    assert.doesNotMatch(JSON.stringify(logs), /abc ?1234/i);
+  }
+});

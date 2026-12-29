@@ -20,11 +20,14 @@ test('an older slot event arriving late does not undo a newer one', () => {
   assert.equal(s.slots()[0].status, 'free');
 });
 
-test('the same slot id on two cameras is two slots', () => {
+// Slot ids are lot-wide in slot-service, which hands a slot to another camera without freeing it on the first one.
+test('a slot handed to another camera is one slot, counted under its new camera', () => {
   const s = createState();
-  s.apply('slot.updated.v1', slot());
-  s.apply('slot.updated.v1', slot({ camera_id: 'cam2', status: 'free' }));
-  assert.equal(s.slots().length, 2);
+  const id = (n) => `00000000-0000-4000-8000-00000000001${n}`;
+  s.apply('slot.updated.v1', slot({ event_id: id(1) }));
+  s.apply('slot.updated.v1', slot({ event_id: id(2), camera_id: 'cam2', timestamp: '2026-12-29T10:01:00Z' }));
+  s.apply('slot.updated.v1', slot({ event_id: id(3), camera_id: 'cam2', status: 'free', timestamp: '2026-12-29T10:02:00Z' }));
+  assert.deepEqual(s.summary().slots, { total: 1, occupied: 0, free: 1, by_camera: { cam2: { occupied: 0, free: 1 } } });
 });
 
 test('a free gap counts by fit, a taken one does not, and an unseen one expires', () => {
@@ -78,4 +81,32 @@ test('an unknown routing key changes nothing', () => {
   const s = createState();
   assert.equal(s.apply('plate.detected.v1', {}), false);
   assert.equal(s.summary().updated_at, null);
+});
+
+test('late gap and vehicle events do not undo newer ones, whatever their UTC offset', () => {
+  const s = createState();
+  const older = '2026-12-29T12:00:00+05:30'; // 06:30Z, although it reads later than 10:00Z
+  s.apply('dynamic.slot.detected.v1', gap({ status: 'taken' }));
+  s.apply('dynamic.slot.detected.v1', gap({ timestamp: older }));
+  assert.equal(s.gaps().length, 0);
+  s.apply('vehicle.verified.v1', verified({ registered: true, vehicle_type: 'car' }));
+  s.apply('vehicle.verified.v1', verified({ timestamp: older }));
+  assert.deepEqual(s.summary().vehicles, { registered: 1, unregistered: 0 });
+});
+
+test('the same gap id on two cameras is two gaps', () => {
+  const s = createState();
+  s.apply('dynamic.slot.detected.v1', gap());
+  s.apply('dynamic.slot.detected.v1', gap({ camera_id: 'cam2' }));
+  assert.equal(s.gaps().length, 2);
+});
+
+test('a gap lasts through its TTL and is gone one millisecond later', () => {
+  let clock = 0;
+  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  s.apply('dynamic.slot.detected.v1', gap());
+  clock = 1000;
+  assert.equal(s.gaps().length, 1);
+  clock = 1001;
+  assert.equal(s.gaps().length, 0);
 });
