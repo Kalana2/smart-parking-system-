@@ -132,6 +132,8 @@ services:
       EVENT_SCHEMA_CONSUME_PATH: /app/shared/events/vehicle.detected.v1.json
       EVENT_SCHEMA_PLATE_PATH: /app/shared/events/plate.detected.v1.json
       EVENT_SCHEMA_PUBLISH_PATH: /app/shared/events/slot.updated.v1.json
+      EVENT_SCHEMA_SNAPSHOT_PATH: /app/shared/events/slot.snapshot.v1.json
+      SNAPSHOT_INTERVAL_SEC: ${SNAPSHOT_INTERVAL_SEC:-60}
       CAMERA_URLS: ${CAMERA_URLS:-cam_01=http://detection-service:8001}
       CONFIRM_FRAMES: ${CONFIRM_FRAMES:-3}
       SMOOTH_FRAMES: ${SMOOTH_FRAMES:-5}

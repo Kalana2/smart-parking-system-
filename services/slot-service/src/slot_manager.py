@@ -366,6 +366,22 @@ class SlotManager:
 			state = self._states.get(slot_id)
 			return self._public_state(slot_id, state, now) if state else None
 
+	def snapshot(self, now=None):
+		"""Every slot and its status, as a slot.snapshot.v1 payload (the publisher adds event_id). Each slot carries the
+		time of its own last change, not the snapshot's, so a snapshot can never outrank a real change sent after it."""
+		now = time.time() if now is None else now
+		with self._lock:
+			slots = [
+				{
+					"slot_id": slot_id,
+					"status": state["status"],
+					"camera_id": state["camera_id"] if state["status"] == "occupied" else None,
+					"updated": _iso(state["updated"]),
+				}
+				for slot_id, state in self._states.items()
+			]
+		return {"event_id": "", "timestamp": _iso(now), "slots": slots}
+
 	def get_states(self, now=None):
 		now = time.time() if now is None else now
 		with self._lock:

@@ -42,10 +42,28 @@ def _consumer_loop(state, consumer):
 		consumer.close()
 
 
-def _flush_loop(state, outbox, publisher):
-	"""Sends events the API queued (a deleted slot or camera), even while no camera frames arrive."""
+def maybe_snapshot(outbox, publisher, manager, last, now, interval):
+	"""Publish a slot.snapshot.v1 if none went out for `interval` seconds; return when the last one went out.
+
+	Not while changes still wait in the outbox: they would follow it anyway, and while the broker is down snapshots
+	must not pile up. A failed snapshot is simply tried again on the next call."""
+	if outbox.pending() or (last is not None and now - last < interval):
+		return last
+	try:
+		publisher.publish_snapshot(manager.snapshot())
+	except Exception as exc:
+		print(f"[slots] snapshot not sent, will retry: {exc}")
+		return last
+	return now
+
+
+def _flush_loop(state, outbox, publisher, manager, snapshot_interval):
+	"""Sends events the API queued (a deleted slot or camera), even while no camera frames arrive, and the periodic
+	snapshot that lets a reader that started later know every slot."""
+	last_snapshot = None
 	while not state.stop_event.is_set():
 		outbox.flush(publisher.publish)
+		last_snapshot = maybe_snapshot(outbox, publisher, manager, last_snapshot, time.monotonic(), snapshot_interval)
 		state.stop_event.wait(1.0)
 
 
@@ -77,7 +95,9 @@ def create_app(config, publisher, start_consumer=True):
 		if start_consumer:
 			consumer = Consumer(config, manager, publisher, learner, outbox)
 			threading.Thread(target=_consumer_loop, args=(state, consumer), daemon=True).start()
-			threading.Thread(target=_flush_loop, args=(state, outbox, publisher), daemon=True).start()
+			threading.Thread(
+				target=_flush_loop, args=(state, outbox, publisher, manager, config.snapshot_interval_sec), daemon=True,
+			).start()
 
 	@app.on_event("shutdown")
 	def on_shutdown():

@@ -1,7 +1,10 @@
 # Slot Service (port 8002)
 
 Keeps a **map of the parking lot in metres** and tells which slots are occupied, using any number of cameras.
-It consumes `vehicle.detected.v1` (every camera) and `plate.detected.v1`, and publishes `slot.updated.v1`.
+It consumes `vehicle.detected.v1` (every camera) and `plate.detected.v1`, and publishes `slot.updated.v1` when a slot
+changes and `slot.snapshot.v1` (every slot, its status and the time of its last change; never plates) at start and every
+`SNAPSHOT_INTERVAL_SEC` (60), so a reader that started later still knows every slot. No snapshot is sent while slot
+changes are still waiting for the broker.
 
 Open `http://localhost:8002/map` to set it up and watch the lot live. The page can change the map and has no
 login, so compose only publishes it on localhost.
