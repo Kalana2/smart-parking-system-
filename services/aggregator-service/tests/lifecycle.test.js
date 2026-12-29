@@ -4,13 +4,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createState } = require('../src/services/state');
-const { gap, verified } = require('./helpers');
+const { gap, verified, LATER } = require('./helpers');
 
 const id = (n) => `00000000-0000-4000-8000-00000000002${n}`;
 
 test('a free gap stays free until "taken" arrives, however long that takes', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 6 * 3600 * 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 6 * 3600 * 1000 });
   s.apply('dynamic.slot.detected.v1', gap({ event_id: id(1) })); // dynamic-slot-service sends "free" only once
   clock = 3 * 3600 * 1000;
   assert.equal(s.gaps().length, 1);
@@ -45,7 +45,7 @@ test('a vehicle is kept without its plate', () => {
 
 test('a vehicle not seen for the vehicle TTL no longer counts or is listed', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, vehicleTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, vehicleTtlMs: 1000 });
   s.apply('vehicle.verified.v1', verified());
   clock = 1000;
   assert.equal(s.summary().vehicles.unregistered, 1);
@@ -56,7 +56,7 @@ test('a vehicle not seen for the vehicle TTL no longer counts or is listed', () 
 
 test('expired entries are dropped on writes too, with nobody reading', () => {
   let clock = 0;
-  const s = createState({ now: () => clock, gapTtlMs: 1000, vehicleTtlMs: 1000 });
+  const s = createState({ now: () => LATER + clock, gapTtlMs: 1000, vehicleTtlMs: 1000 });
   for (let n = 0; n < 5; n += 1) {
     s.apply('vehicle.verified.v1', verified({ track_id: n }));
     s.apply('dynamic.slot.detected.v1', gap({ slot_id: `g${n}` }));

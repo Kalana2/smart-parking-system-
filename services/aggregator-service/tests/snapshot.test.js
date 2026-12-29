@@ -78,3 +78,9 @@ test('a snapshot that breaks its schema changes nothing', () => {
   assert.equal(send(s, 'slot.snapshot.v1', snapshot([{ slot_id: 'A1', status: 'free' }])), 'dropped');
   assert.equal(s.slots().length, 0);
 });
+
+test('the schema refuses a free slot with a camera, or an occupied one without', () => {
+  const s = createState();
+  assert.equal(send(s, 'slot.snapshot.v1', snapshot([entry('A1', 'free', 'cam1')])), 'dropped');
+  assert.equal(send(s, 'slot.snapshot.v1', snapshot([entry('A1', 'occupied', null)])), 'dropped');
+});

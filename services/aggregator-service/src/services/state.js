@@ -44,7 +44,11 @@ function put(map, k, value) {
 // Plates are not kept at all: a vehicle is only (camera, track), registered or not, and its type.
 function createState({
   now = Date.now, gapTtlMs = 6 * 3600 * 1000, vehicleTtlMs = 3600 * 1000, maxAlerts = 50, maxVehicles = 5000,
+  maxSlots = 1000, maxGaps = 5000, maxSkewMs = 5 * 60 * 1000,
 } = {}) {
+  // An event dated further ahead than clocks can drift would outrank every real event after it (and, for crashes,
+  // fill the list) until a restart: so it is ignored.
+  const future = (time) => at({ timestamp: time }) > now() + maxSkewMs;
   // Slot ids are unique across the lot (slot-service keeps one map for every camera), and a slot can move from one
   // camera to another without a "free" for the old one: so a slot is keyed by its id, and camera_id is its holder.
   // slot.snapshot.v1 (every slot, sent periodically) fills in slots that never changed while we listened, and removes
@@ -72,6 +76,7 @@ function createState({
       const listed = new Set();
       for (const s of e.slots) {
         listed.add(s.slot_id);
+        if (future(s.updated)) continue;
         changed = setSlot({ slot_id: s.slot_id, status: s.status, camera_id: s.camera_id, timestamp: s.updated }) || changed;
       }
       // Not listed: removed from the map, unless we heard of it after this snapshot was taken.
@@ -89,6 +94,7 @@ function createState({
       if (!newer(old ? old.event : expired.get(k), e)) return false;
       expired.delete(k);
       put(gaps, k, { event: e, seenAt: now() });
+      if (gaps.size > maxGaps) gaps.delete(gaps.keys().next().value); // the least recently seen
       return true;
     },
     'vehicle.verified.v1'(e) {
@@ -117,6 +123,7 @@ function createState({
   // A later (or equally late) entry replaces the one held; true only if that changed anything.
   function setSlot(entry) {
     const held = slots.get(entry.slot_id);
+    if (!held && slots.size >= maxSlots) return false; // the map has at most 500; a snapshot makes room by removing
     if (!newer(held, entry)) return false;
     slots.set(entry.slot_id, entry);
     return !held || held.status !== entry.status || held.camera_id !== entry.camera_id;
@@ -143,7 +150,7 @@ function createState({
   return {
     // Returns true when the event changed the state.
     apply(routingKey, event) {
-      if (!Object.hasOwn(handlers, routingKey)) return false;
+      if (!Object.hasOwn(handlers, routingKey) || future(event.timestamp)) return false;
       const hash = crypto.createHash('sha1').update(routingKey).update(JSON.stringify(event)).digest('base64');
       if (seen.has(hash)) return false;
       seen.add(hash);

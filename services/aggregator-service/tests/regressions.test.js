@@ -7,7 +7,7 @@ const path = require('node:path');
 const { processDelivery } = require('../src/messaging/consumer');
 const { createValidators } = require('../src/messaging/schemas');
 const { createState } = require('../src/services/state');
-const { slot, gap, verified, crash } = require('./helpers');
+const { slot, gap, verified, crash, LATER } = require('./helpers');
 
 const validators = createValidators(path.join(__dirname, '../../../shared/events'));
 const send = (state, routingKey, event, log = () => {}) =>
@@ -19,7 +19,7 @@ const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 // is here because ajv-formats accepts any whitespace between date and time and state.js has to as well.
 for (const timestamp of ['2026-12-31T23:59:60Z', '2026-12-29T10:00:00+05', '2026-12-29\t10:00:00Z']) {
   test(`an accepted timestamp ${JSON.stringify(timestamp)} does not freeze its slot for good`, () => {
-    const state = createState();
+    const state = createState({ now: () => LATER });
     send(state, 'slot.updated.v1', slot({ timestamp }));
     send(state, 'slot.updated.v1', slot({ timestamp: '2027-06-01T00:00:00Z', status: 'free' }));
     assert.equal(state.slots()[0].status, 'free');
@@ -43,7 +43,7 @@ for (const camera of ['__proto__', 'constructor', 'toString']) {
 
 test('a redelivered gap event does not extend the gap\'s life', () => {
   let clock = 0;
-  const state = createState({ now: () => clock, gapTtlMs: 1000 });
+  const state = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   send(state, 'dynamic.slot.detected.v1', gap());
   clock = 900;
   send(state, 'dynamic.slot.detected.v1', gap());
@@ -78,7 +78,7 @@ test('a vehicle dropped at the cap does not come back when its event is redelive
 
 test('a vehicle that expired does not come back when its event is redelivered', () => {
   let clock = 0;
-  const state = createState({ now: () => clock, vehicleTtlMs: 1000 });
+  const state = createState({ now: () => LATER + clock, vehicleTtlMs: 1000 });
   send(state, 'vehicle.verified.v1', verified());
   clock = 1001;
   state.unregistered(); // a read expires it
@@ -101,7 +101,7 @@ test('a crash dropped at the cap does not come back when all share a timestamp',
 
 test('an older free gap does not return after the newer taken one has expired', () => {
   let clock = 0;
-  const state = createState({ now: () => clock, gapTtlMs: 1000 });
+  const state = createState({ now: () => LATER + clock, gapTtlMs: 1000 });
   send(state, 'dynamic.slot.detected.v1', gap({ status: 'taken', timestamp: second(5) }));
   clock = 1001;
   state.gaps(); // a read expires it
@@ -126,7 +126,7 @@ for (const [held, older] of [
   ['2026-12-29T10:00:00.900Z', '2026-12-29T10:00:00.100Z'],
 ]) {
   test(`an older ${JSON.stringify(older)} does not overwrite ${held}`, () => {
-    const state = createState();
+    const state = createState({ now: () => LATER });
     assert.equal(send(state, 'slot.updated.v1', slot({ timestamp: held, status: 'free' })), 'applied');
     assert.equal(send(state, 'slot.updated.v1', slot({ timestamp: older })), 'applied');
     assert.equal(state.slots()[0].status, 'free');
