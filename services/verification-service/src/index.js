@@ -24,10 +24,10 @@ async function main() {
   const repository = createVehicleRepository(pools.http);
   const verifierRepository = createVehicleRepository(pools.verifier);
 
-  let messaging;
   const publish = createPublish({ getChannel: () => messaging.getPublishChannel(), config: config.rabbit, validate: validators.validatePublish });
   const verifier = createVerifier({ repository: verifierRepository, publish, ttlSec: config.resultTtlSec });
-  messaging = startMessaging({
+  // getChannel above reads `messaging` only when a message is published, after this line has run.
+  const messaging = startMessaging({
     config: config.rabbit,
     onMessage: (content) => processDelivery({ content, validate: validators.validateConsume, verifier, log }),
     log,
