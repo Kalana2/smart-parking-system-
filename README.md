@@ -773,7 +773,7 @@ curl "http://localhost:5000/api/history/vehicle/ABC-1234" \
 - [ ] ANPR pipeline
 - [ ] Dynamic slot detection
 - [ ] Crash detection module
-- [ ] Vehicle verification service
+- [x] Vehicle verification service
 - [ ] Parking aggregator
 - [ ] History service
 - [ ] API Gateway with JWT auth
