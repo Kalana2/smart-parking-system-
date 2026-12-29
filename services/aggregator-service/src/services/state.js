@@ -77,7 +77,8 @@ function createState({
       for (const s of e.slots) {
         listed.add(s.slot_id);
         if (future(s.updated)) continue;
-        changed = setSlot({ slot_id: s.slot_id, status: s.status, camera_id: s.camera_id, timestamp: s.updated }) || changed;
+        // past the cap too: the slot service's own list (at most 500) must not be kept out by slots nobody listed
+        changed = setSlot({ slot_id: s.slot_id, status: s.status, camera_id: s.camera_id, timestamp: s.updated }, true) || changed;
       }
       // Not listed: removed from the map, unless we heard of it after this snapshot was taken.
       for (const [id, held] of slots) {
@@ -121,9 +122,9 @@ function createState({
   };
 
   // A later (or equally late) entry replaces the one held; true only if that changed anything.
-  function setSlot(entry) {
+  function setSlot(entry, listedInSnapshot = false) {
     const held = slots.get(entry.slot_id);
-    if (!held && slots.size >= maxSlots) return false; // the map has at most 500; a snapshot makes room by removing
+    if (!held && !listedInSnapshot && slots.size >= maxSlots) return false; // the map has at most 500
     if (!newer(held, entry)) return false;
     slots.set(entry.slot_id, entry);
     return !held || held.status !== entry.status || held.camera_id !== entry.camera_id;

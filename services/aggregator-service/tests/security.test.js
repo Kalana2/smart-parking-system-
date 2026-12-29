@@ -77,3 +77,24 @@ test('the number of slots and of gaps is capped', () => {
   assert.deepEqual(s.slots().map((x) => x.slot_id), ['S0', 'S1', 'S2']); // known slots keep updating; new ones wait for room
   assert.equal(s.gaps().length, 2);
 });
+
+test('a time longer than 40 characters is dropped (a fraction can be thousands of digits long)', () => {
+  const s = createState({ now: () => NOW });
+  const long = `2026-12-29T09:00:00.${'1'.repeat(30)}Z`;
+  assert.equal(send(s, 'slot.updated.v1', slot({ timestamp: long })), 'dropped');
+  assert.equal(send(s, 'dynamic.slot.detected.v1', gap({ stable_since: long })), 'dropped');
+  const snap = { event_id: id(1), timestamp: '2026-12-29T10:00:00Z', slots: [{ slot_id: 'A1', status: 'free', camera_id: null, updated: long }] };
+  assert.equal(send(s, 'slot.snapshot.v1', snap), 'dropped');
+  assert.equal(send(s, 'slot.updated.v1', slot({ timestamp: '2026-12-29T09:00:00.123456+00:00' })), 'applied'); // what Python sends
+});
+
+test('ghost slots filling the cap cannot keep out the slots a snapshot lists', () => {
+  const s = createState({ now: () => NOW, maxSlots: 3 });
+  for (let n = 0; n < 3; n += 1) s.apply('slot.updated.v1', slot({ event_id: id(n), slot_id: `ghost${n}`, timestamp: '2026-12-29T10:04:59Z' }));
+  s.apply('slot.snapshot.v1', {
+    event_id: id(20),
+    timestamp: '2026-12-29T10:00:00Z',
+    slots: [{ slot_id: 'A1', status: 'free', camera_id: null, updated: '1970-01-01T00:00:00Z' }],
+  });
+  assert.ok(s.slots().some((x) => x.slot_id === 'A1'));
+});
