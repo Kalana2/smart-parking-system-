@@ -40,6 +40,9 @@ Ask the user to approve each remaining service's stack and features before writi
   module names such as `config`, so one combined run collides). `make test-py` does that; `make test-node` for Node.
 - Stack: `make up` / `make down`; second camera: `docker compose --profile second-camera up`; seed: `make seed`.
 - Checks: `kc` = `python3 ~/claude-kit/plugins/core/bin/kit-check` (`kc --all`, `kc --security`, `kc --quality`).
+- Lint: ruff (`ruff.toml`; tabs, 140 columns) for Python, ESLint (`npm run lint`) per Node service, shellcheck, hadolint
+  (`.hadolint.yaml`). `pre-commit install` once per clone; `pre-commit run --all-files` runs every hook, including one
+  that refuses AI attribution in commit messages.
 - `infra/docker/postgres/init.sql` runs only on an empty volume. Ask before `docker compose down -v`.
 
 ## Workflow

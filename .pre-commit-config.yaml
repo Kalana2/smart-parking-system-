@@ -1,0 +1,68 @@
+# Checks on every commit. Install once per clone: `pre-commit install` (adds the pre-commit and commit-msg hooks).
+# Run on everything: `pre-commit run --all-files`. They mirror what `kc` runs, so a commit that passes here passes there.
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-json
+        # shortcut: the empty package.json of services not built yet; drop each one when its service is written.
+        exclude: ^(frontend|services/api-gateway|services/history-service)/package\.json$
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]  # videos and model weights do not belong in git
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8  # the same ruff as .venv, which kc uses
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+
+  - repo: local
+    hooks:
+      - id: event-schemas
+        name: event schemas are valid JSON Schema (2020-12)
+        language: system
+        entry: .venv/bin/python -c "import json, sys; from jsonschema import Draft202012Validator as V; [V.check_schema(json.load(open(f))) for f in sys.argv[1:]]"
+        files: ^shared/events/.*\.json$
+
+      - id: eslint-aggregator
+        name: eslint (aggregator-service)
+        language: system
+        entry: npm --prefix services/aggregator-service run lint --silent
+        files: ^services/aggregator-service/.*\.js$
+        pass_filenames: false
+
+      - id: eslint-verification
+        name: eslint (verification-service)
+        language: system
+        entry: npm --prefix services/verification-service run lint --silent
+        files: ^services/verification-service/.*\.js$
+        pass_filenames: false
+
+      - id: hadolint
+        name: hadolint
+        language: system
+        entry: hadolint
+        files: (^|/)Dockerfile[^/]*$
+
+      - id: gitleaks
+        name: gitleaks (staged changes)
+        language: system
+        entry: gitleaks git --pre-commit --staged --redact --no-banner
+        pass_filenames: false
+
+      - id: no-ai-attribution
+        name: commit message has no AI attribution
+        language: pygrep
+        entry: '(?i)(co-authored-by:.*(claude|anthropic|noreply@anthropic)|generated with \[?claude)'
+        stages: [commit-msg]
