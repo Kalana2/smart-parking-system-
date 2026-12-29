@@ -5,7 +5,7 @@ const MAX_MESSAGE_BYTES = 64 * 1024;
 // One message: validate it against the schema of its routing key, then fold it into the state.
 // Returns 'applied' or 'dropped'. Never throws: the work is in memory, so a retry could only repeat a bad message.
 function processDelivery({ content, routingKey, validators, state, log }) {
-  const validate = validators[routingKey];
+  const validate = Object.hasOwn(validators, routingKey) ? validators[routingKey] : null; // not "constructor" from the prototype
   if (!validate) {
     log('warn', 'dropped a message with an unexpected routing key', { routingKey: String(routingKey).slice(0, 80) });
     return 'dropped';

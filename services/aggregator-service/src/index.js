@@ -11,7 +11,9 @@ const { startMessaging } = require('./messaging/connection');
 function main() {
   const config = loadConfig();
   const validators = createValidators(config.schemaDir);
-  const state = createState({ gapTtlMs: config.gapTtlSec * 1000, maxAlerts: config.maxAlerts, maxVehicles: config.maxVehicles });
+  const state = createState({
+    gapTtlMs: config.gapTtlSec * 1000, vehicleTtlMs: config.vehicleTtlSec * 1000, maxAlerts: config.maxAlerts, maxVehicles: config.maxVehicles,
+  });
   const messaging = startMessaging({
     config: config.rabbit,
     onMessage: (content, routingKey) => processDelivery({ content, routingKey, validators, state, log }),

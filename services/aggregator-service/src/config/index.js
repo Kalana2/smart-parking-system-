@@ -34,8 +34,10 @@ function loadConfig(env = process.env) {
       prefetch: whole(env, 'RABBITMQ_PREFETCH', 50, 1, 1000), // state updates are in memory and idempotent: no need to go one by one
     },
     schemaDir: text(env, 'EVENT_SCHEMA_DIR', '/app/shared/events'),
-    // A free gap is only announced while it exists; nothing says it closed. So a gap not seen again is dropped.
-    gapTtlSec: whole(env, 'GAP_TTL_SEC', 120, 1, 86400),
+    // A gap ends with a "taken" event; this only clears one whose "taken" was lost (dynamic-slot-service restarted).
+    gapTtlSec: whole(env, 'GAP_TTL_SEC', 21600, 60, 7 * 86400),
+    // A verified vehicle not seen again for this long has left: it no longer counts, nor is it listed in /alerts.
+    vehicleTtlSec: whole(env, 'VEHICLE_TTL_SEC', 3600, 60, 7 * 86400),
     maxAlerts: whole(env, 'MAX_ALERTS', 50, 1, 1000),
     maxVehicles: whole(env, 'MAX_VEHICLES', 5000, 1, 100000),
     allowedHosts: text(env, 'ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1],aggregator-service').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
