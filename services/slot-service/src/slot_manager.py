@@ -19,6 +19,7 @@ from mapping import MAX_ABS_M, CameraMap
 VEHICLE_CLASSES = {"car", "motorcycle", "bus", "truck", "bicycle"}
 NAME = re.compile(r"[A-Za-z0-9_.-]{1,50}")
 MAX_SLOTS = 500
+LATEST = 253402300799  # 9999-12-31T23:59:59Z: the last time an event can carry
 
 
 def _new_state():
@@ -87,6 +88,8 @@ class SlotManager:
 			raise ValueError(f"{self._path} is not valid JSON ({exc}); fix or remove it") from exc
 		for camera in raw.get("cameras", []):
 			self._cameras[camera["camera_id"]] = CameraMap(**camera)
+		if len(raw.get("slots", [])) > MAX_SLOTS:
+			raise ValueError(f"{self._path} has more than the allowed {MAX_SLOTS} slots; it holds at most {MAX_SLOTS}")
 		for entry in raw.get("slots", []):
 			slot, shape = _slot(entry)
 			self._slots[slot["slot_id"]], self._shapes[slot["slot_id"]] = slot, shape
@@ -104,7 +107,7 @@ class SlotManager:
 					track_id, camera_id, updated = int(held["track_id"]), str(held["camera_id"]), float(held["updated"])
 					if slot_id not in self._states:
 						continue
-					if track_id < 0 or not camera_id or not math.isfinite(updated):
+					if track_id < 0 or not camera_id or not math.isfinite(updated) or not 0 <= updated <= LATEST:
 						raise ValueError("not a vehicle that could have been seen")
 				except (ValueError, KeyError, TypeError, OverflowError) as exc:
 					print(f"[slots] ignoring saved state of {slot_id}: {exc}")  # one bad entry must not block the others
@@ -243,11 +246,12 @@ class SlotManager:
 		}
 
 	def _free(self, slot_id, state, now):
-		event = self._event(slot_id, state, "free", now)  # names the vehicle that left
+		event = self._event(slot_id, state, "free", now)  # names the vehicle that left; raises before any change
 		state.update(status="free", track_id=-1, camera_id="", updated=now, streaks={}, absent=0, absent_since=0, switch=None)
 		return event
 
 	def _occupy(self, slot_id, state, camera_id, track_id, now):
+		_iso(now)  # a time no event can carry raises here, before the slot changes without being announced
 		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0, absent_since=0, switch=None)
 		return self._event(slot_id, state, "occupied", now)
 

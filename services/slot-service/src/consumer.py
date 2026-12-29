@@ -7,6 +7,9 @@ from jsonschema import Draft202012Validator
 
 from outbox import Outbox
 
+EARLIEST = 946684800  # 2000-01-01: no camera frame is older
+MAX_AHEAD_SEC = 300  # clocks may drift this far; a frame dated further ahead would outrank every real one after it
+
 
 class Consumer:
 	def __init__(self, config, slot_manager, publisher, learner, outbox=None):
@@ -82,6 +85,8 @@ class Consumer:
 			self.slot_manager.note_plate(camera_id, payload["track_id"], payload["plate_text"])
 			return
 		now = datetime.fromisoformat(payload["timestamp"]).timestamp()
+		if not EARLIEST <= now <= time.time() + MAX_AHEAD_SEC:
+			raise ValueError("frame time out of range")
 		changes = self.slot_manager.process_vehicles(payload["vehicles"], camera_id, now)
 		# the manager has already queued `changes` in the outbox, before anything below could fail
 		try:
