@@ -11,7 +11,8 @@ const hostName = (header) => {
 // Read-only. No plates or owners are held, so nothing here is personal data; the Host check is still kept until the
 // gateway adds login, so a web page cannot reach this through a name it controls (DNS rebinding).
 function createApp({ state, ready, log = defaultLog, allowedHosts = ['localhost', '127.0.0.1', '[::1]', 'aggregator-service'] }) {
-  const app = express();
+  // CSRF needs credentials the browser sends by itself; read-only GETs and no cookies: there is nothing for a forged cross-site request to do or ride on.
+  const app = express(); // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
   app.disable('x-powered-by');
   app.get('/healthz', (req, res) => res.json({ status: 'ok' })); // before the Host check: the container's own health check must get through
   app.use((req, res, next) => (allowedHosts.includes(hostName(req.headers.host))

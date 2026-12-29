@@ -14,6 +14,11 @@ RUN pip uninstall -y opencv-python && pip install --no-cache-dir --force-reinsta
 
 COPY src /app
 
+# Not root. uid 1000 so files written to bind mounts (slot-service data/) belong to the usual host user;
+# a home for model caches (EasyOCR, Ultralytics).
+RUN useradd --create-home --uid 1000 app
+USER app
+
 EXPOSE 8001
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
