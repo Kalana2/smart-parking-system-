@@ -1,0 +1,3 @@
+# Spelling check (kit-check --quality runs typos). Build output and binaries are not prose.
+[files]
+extend-exclude = ["*.log", "*.aux", "*.toc", "*.lof", "*.lot", "*.out", "*.pdf", "*.docx", "package-lock.json", "models/", "videos/"]
