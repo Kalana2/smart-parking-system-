@@ -1,7 +1,6 @@
 'use strict';
 
-// Defects found in testing, each stated as the wanted behaviour. Most are fixed and guard against regression; one that
-// fails is still open in src/.
+// Regression tests for defects found in testing.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -16,8 +15,8 @@ const send = (state, routingKey, event, log = () => {}) =>
 const second = (n) => `2026-12-29T10:00:0${n}Z`;
 const id = (n) => `00000000-0000-4000-8000-00000000000${n}`;
 
-// All pass the schema's date-time format, but Date.parse cannot read them as they are.
-// The last one: ajv-formats accepts any whitespace between date and time.
+// All pass the schema's date-time format. Date.parse cannot read the first two as they are; it does read the tab, which
+// is here because ajv-formats accepts any whitespace between date and time and state.js has to as well.
 for (const timestamp of ['2026-12-31T23:59:60Z', '2026-12-29T10:00:00+05', '2026-12-29\t10:00:00Z']) {
   test(`an accepted timestamp ${JSON.stringify(timestamp)} does not freeze its slot for good`, () => {
     const state = createState();
@@ -118,3 +117,25 @@ for (const routingKey of ['constructor', 'hasOwnProperty', '__proto__']) {
     assert.ok(!JSON.stringify(logs).includes('ABC1234'));
   });
 }
+
+// The older event arrives last: it must be read as older, not as unreadable (which would let it win).
+for (const [held, older] of [
+  ['2027-01-01T00:00:00Z', '2026-12-31T23:59:60Z'],
+  ['2026-12-29T06:00:00Z', '2026-12-29T10:00:00+05'], // 05:00Z
+  ['2026-12-29T11:00:00Z', '2026-12-29\t10:00:00Z'],
+  ['2026-12-29T10:00:00.900Z', '2026-12-29T10:00:00.100Z'],
+]) {
+  test(`an older ${JSON.stringify(older)} does not overwrite ${held}`, () => {
+    const state = createState();
+    assert.equal(send(state, 'slot.updated.v1', slot({ timestamp: held, status: 'free' })), 'applied');
+    assert.equal(send(state, 'slot.updated.v1', slot({ timestamp: older })), 'applied');
+    assert.equal(state.slots()[0].status, 'free');
+  });
+}
+
+test('crashes are ordered by real time, whatever their UTC offset', () => {
+  const state = createState();
+  send(state, 'crash.detected.v1', crash({ event_id: id(1), timestamp: '2026-12-29T10:00:00Z' }));
+  send(state, 'crash.detected.v1', crash({ event_id: id(2), timestamp: '2026-12-29T12:00:00+05:30' })); // 06:30Z
+  assert.deepEqual(state.crashes().map((c) => c.event_id), [id(1), id(2)]);
+});

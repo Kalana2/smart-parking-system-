@@ -28,12 +28,16 @@ test('a late "free" from before the "taken" does not bring the gap back', () => 
 test('a vehicle is kept without its plate', () => {
   const s = createState();
   const seen = [];
-  const set = Map.prototype.set;
-  Map.prototype.set = function spy(k, v) { seen.push(v); return set.call(this, k, v); };
+  const note = (values) => { for (const v of values) seen[seen.length] = v; }; // not push: push is spied on
+  const spied = [[Map.prototype, 'set'], [Set.prototype, 'add'], [Array.prototype, 'push']]
+    .map(([proto, name]) => [proto, name, proto[name]]);
   try {
+    for (const [proto, name, original] of spied) {
+      proto[name] = function spy(...args) { note(args); return original.apply(this, args); };
+    }
     s.apply('vehicle.verified.v1', verified());
   } finally {
-    Map.prototype.set = set;
+    for (const [proto, name, original] of spied) proto[name] = original;
   }
   assert.ok(seen.length > 0);
   assert.ok(!JSON.stringify(seen).includes('ABC1234'));
@@ -66,11 +70,14 @@ test('expired entries are dropped on writes too, with nobody reading', () => {
 });
 
 test('updated_at moves only when an event changed something', () => {
-  let clock = Date.parse('2026-12-29T10:00:00Z');
+  let clock = Date.parse('2026-12-29T11:00:00Z'); // not the event's time, so the two cannot be confused
   const s = createState({ now: () => clock });
   s.apply('vehicle.verified.v1', verified());
   const first = s.summary().updated_at;
+  assert.equal(first, '2026-12-29T11:00:00.000Z');
   clock += 5000;
   s.apply('vehicle.verified.v1', verified()); // a redelivery
+  assert.equal(s.summary().updated_at, first);
+  assert.equal(s.apply('vehicle.verified.v1', verified({ timestamp: '2026-12-29T09:00:00Z', registered: true })), false); // older
   assert.equal(s.summary().updated_at, first);
 });

@@ -111,3 +111,21 @@ test('a gap lasts through its TTL and is gone one millisecond later', () => {
   clock = 1001;
   assert.equal(s.gaps().length, 0);
 });
+
+test('a crash resent with a new timestamp is still listed once', () => {
+  const s = createState({ maxAlerts: 3 });
+  s.apply('crash.detected.v1', crash());
+  assert.equal(s.apply('crash.detected.v1', crash({ timestamp: '2026-12-29T10:00:01Z' })), false);
+  assert.equal(s.crashes().length, 1);
+});
+
+test('a refreshed gap does not keep an older one behind it from expiring', () => {
+  let clock = 0;
+  const s = createState({ now: () => clock, gapTtlMs: 1000 });
+  s.apply('dynamic.slot.detected.v1', gap());
+  s.apply('dynamic.slot.detected.v1', gap({ slot_id: 'g2' }));
+  clock = 900;
+  s.apply('dynamic.slot.detected.v1', gap({ timestamp: '2026-12-29T10:00:01Z' })); // only g1, the first in
+  clock = 1001;
+  assert.deepEqual(s.gaps().map((g) => g.slot_id), ['g1']);
+});

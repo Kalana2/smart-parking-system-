@@ -61,6 +61,7 @@ test('a rejected event never puts its plate in the log', () => {
     verified({ timestamp: 'ABC1234' }),
     '{"plate_number":"ABC1234",', // not JSON: the parser's message quotes the input
     'ABC1234',
+    JSON.stringify(verified()).padEnd(70000, ' '), // oversized
   ];
   for (const body of bodies) {
     const { result, logs } = run('vehicle.verified.v1', body);
