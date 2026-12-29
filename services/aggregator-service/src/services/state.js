@@ -2,8 +2,8 @@
 
 const crypto = require('node:crypto');
 
-// The schema's date-time format accepts forms Date.parse does not: a leap second (23:59:60), an offset without
-// minutes (+05), any whitespace between date and time. They are normalised first; a time that still cannot be read
+// The schema's date-time format accepts forms Date.parse does not: a leap second (23:59:60) and an offset without
+// minutes (+05). Each time is rebuilt in one form Date.parse reads (the separator, T or whitespace, becomes T); one that still cannot be read
 // is NaN, and newer() lets such an event replace and be replaced, so it can never freeze a key.
 const RFC3339 = /^(\d{4}-\d\d-\d\d)[Tt\s](\d\d:\d\d):(\d\d)(\.\d+)?([Zz]|[+-]\d\d(?::?\d\d)?)$/;
 function at(e) {

@@ -4,7 +4,7 @@ const STABLE_MS = 30000;
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const KEYS = require('./schemas').KEYS;
 
-// Keeps one connection to the broker: a durable queue bound to the four event keys and a consumer. If anything drops it
+// Keeps one connection to the broker: a durable queue bound to the five event keys and a consumer. If anything drops it
 // connects again, waiting 1, 2, 4 ... up to 30 seconds while the broker is down.
 function startMessaging({ amqp = require('amqplib'), config, onMessage, log, sleep = defaultSleep }) {
   let connection = null;

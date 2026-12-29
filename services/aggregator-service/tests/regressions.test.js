@@ -109,7 +109,7 @@ test('an older free gap does not return after the newer taken one has expired', 
   assert.equal(state.gaps().length, 0);
 });
 
-// Not reachable through the four queue bindings; `validators` is a plain object.
+// Not reachable through the five queue bindings; `validators` is a plain object.
 for (const routingKey of ['constructor', 'hasOwnProperty', '__proto__']) {
   test(`routing key ${routingKey} is dropped as unexpected, without throwing or logging the body`, () => {
     const logs = [];
