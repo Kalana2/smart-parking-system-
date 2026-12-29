@@ -10,7 +10,7 @@ test('a slot takes the latest status and the summary counts it', () => {
   const s = createState();
   s.apply('slot.updated.v1', slot());
   s.apply('slot.updated.v1', slot({ slot_id: 'A2', status: 'free' }));
-  assert.deepEqual(s.summary().slots, { total: 2, occupied: 1, free: 1, by_camera: { cam1: { occupied: 1, free: 1 } } });
+  assert.deepEqual(s.summary().slots, { total: 2, occupied: 1, free: 1, by_camera: { cam1: 1 } });
 });
 
 test('an older slot event arriving late does not undo a newer one', () => {
@@ -21,13 +21,14 @@ test('an older slot event arriving late does not undo a newer one', () => {
 });
 
 // Slot ids are lot-wide in slot-service, which hands a slot to another camera without freeing it on the first one.
-test('a slot handed to another camera is one slot, counted under its new camera', () => {
+test('a slot handed to another camera is one slot, held by the new camera, then by none once free', () => {
   const s = createState();
   const id = (n) => `00000000-0000-4000-8000-00000000001${n}`;
   s.apply('slot.updated.v1', slot({ event_id: id(1) }));
   s.apply('slot.updated.v1', slot({ event_id: id(2), camera_id: 'cam2', timestamp: '2026-12-29T10:01:00Z' }));
+  assert.deepEqual(s.summary().slots, { total: 1, occupied: 1, free: 0, by_camera: { cam2: 1 } });
   s.apply('slot.updated.v1', slot({ event_id: id(3), camera_id: 'cam2', status: 'free', timestamp: '2026-12-29T10:02:00Z' }));
-  assert.deepEqual(s.summary().slots, { total: 1, occupied: 0, free: 1, by_camera: { cam2: { occupied: 0, free: 1 } } });
+  assert.deepEqual(s.summary().slots, { total: 1, occupied: 0, free: 1, by_camera: {} });
 });
 
 test('a free gap counts by fit, a taken one does not, and an unseen one expires', () => {

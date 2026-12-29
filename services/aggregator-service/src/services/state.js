@@ -47,7 +47,9 @@ function createState({
 } = {}) {
   // Slot ids are unique across the lot (slot-service keeps one map for every camera), and a slot can move from one
   // camera to another without a "free" for the old one: so a slot is keyed by its id, and camera_id is its holder.
-  const slots = new Map(); // slot_id -> latest slot.updated
+  // slot.snapshot.v1 (every slot, sent periodically) fills in slots that never changed while we listened, and removes
+  // slots taken off the map.
+  const slots = new Map(); // slot_id -> { slot_id, status, camera_id (the holder, null when free), timestamp }
   // dynamic-slot-service sends "free" once when a gap settles and "taken" when it goes. A gap is kept until "taken"
   // (held, so a late older "free" cannot revive it) or, in case that was lost, until gapTtlMs after its last event.
   const gaps = new Map(); // (camera, gap) -> { event, seenAt }
@@ -61,9 +63,25 @@ function createState({
 
   const handlers = {
     'slot.updated.v1'(e) {
-      if (!newer(slots.get(e.slot_id), e)) return false;
-      slots.set(e.slot_id, e);
-      return true;
+      return setSlot({
+        slot_id: e.slot_id, status: e.status, camera_id: e.status === 'occupied' ? e.camera_id : null, timestamp: e.timestamp,
+      });
+    },
+    'slot.snapshot.v1'(e) {
+      let changed = false;
+      const listed = new Set();
+      for (const s of e.slots) {
+        listed.add(s.slot_id);
+        changed = setSlot({ slot_id: s.slot_id, status: s.status, camera_id: s.camera_id, timestamp: s.updated }) || changed;
+      }
+      // Not listed: removed from the map, unless we heard of it after this snapshot was taken.
+      for (const [id, held] of slots) {
+        if (!listed.has(id) && byTime(held, e) < 0) {
+          slots.delete(id);
+          changed = true;
+        }
+      }
+      return changed;
     },
     'dynamic.slot.detected.v1'(e) {
       const k = `${e.camera_id}\u0000${e.slot_id}`;
@@ -95,6 +113,14 @@ function createState({
       return true;
     },
   };
+
+  // A later (or equally late) entry replaces the one held; true only if that changed anything.
+  function setSlot(entry) {
+    const held = slots.get(entry.slot_id);
+    if (!newer(held, entry)) return false;
+    slots.set(entry.slot_id, entry);
+    return !held || held.status !== entry.status || held.camera_id !== entry.camera_id;
+  }
 
   const expire = () => {
     const t = now();
@@ -136,12 +162,10 @@ function createState({
     summary() {
       const s = [...slots.values()];
       const occupied = s.filter((x) => x.status === 'occupied').length;
-      // A Map, then fromEntries: camera ids are outside input, and "__proto__" must stay an ordinary key.
+      // Occupied slots per holding camera (a free slot has no camera). A Map, then fromEntries: camera ids are outside
+      // input, and "__proto__" must stay an ordinary key.
       const byCamera = new Map();
-      for (const x of s) {
-        if (!byCamera.has(x.camera_id)) byCamera.set(x.camera_id, { occupied: 0, free: 0 });
-        byCamera.get(x.camera_id)[x.status] += 1;
-      }
+      for (const x of s) if (x.camera_id) byCamera.set(x.camera_id, (byCamera.get(x.camera_id) || 0) + 1);
       const free = freeGaps();
       const fit = { motorcycle: 0, car: 0, van: 0 };
       for (const g of free) fit[g.vehicle_fit] += 1;

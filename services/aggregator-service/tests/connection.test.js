@@ -30,23 +30,23 @@ function fakeBroker() {
   return { links, amqp: { connect } };
 }
 
-const message = (text) => ({ content: Buffer.from(text), fields: { routingKey: 'slot.updated.v1' } });
+const message = (text, routingKey = 'slot.updated.v1') => ({ content: Buffer.from(text), fields: { routingKey } });
 
-test('it binds the four keys and acks every message, even one that makes the handler throw', async (t) => {
+test('it binds the five keys, hands each message its routing key, and acks every message, even one that makes the handler throw', async (t) => {
   const broker = fakeBroker();
   const seen = [];
   const messaging = startMessaging({
     amqp: broker.amqp, config, log: () => {},
-    onMessage: (content) => { seen.push(String(content)); if (String(content) === 'bad') throw new Error('boom'); },
+    onMessage: (content, key) => { seen.push([String(content), key]); if (String(content) === 'bad') throw new Error('boom'); },
   });
   t.after(() => messaging.close());
   await tick();
   const [link] = broker.links;
-  assert.deepEqual(link.bindings, ['slot.updated.v1', 'dynamic.slot.detected.v1', 'vehicle.verified.v1', 'crash.detected.v1']);
+  assert.deepEqual(link.bindings, ['slot.updated.v1', 'slot.snapshot.v1', 'dynamic.slot.detected.v1', 'vehicle.verified.v1', 'crash.detected.v1']);
   assert.equal(link.prefetch, 7);
-  link.deliver(message('good'));
+  link.deliver(message('good', 'crash.detected.v1'));
   link.deliver(message('bad'));
-  assert.deepEqual(seen, ['good', 'bad']);
+  assert.deepEqual(seen, [['good', 'crash.detected.v1'], ['bad', 'slot.updated.v1']]);
   assert.equal(link.acks.length, 2);
 });
 

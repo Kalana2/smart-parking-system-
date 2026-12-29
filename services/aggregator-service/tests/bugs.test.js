@@ -33,7 +33,7 @@ for (const camera of ['__proto__', 'constructor', 'toString']) {
     send(state, 'slot.updated.v1', slot({ camera_id: camera }));
     try {
       const { by_camera: byCamera } = JSON.parse(JSON.stringify(state.summary())).slots;
-      assert.deepEqual(Object.entries(byCamera), [[camera, { occupied: 1, free: 0 }]]);
+      assert.deepEqual(Object.entries(byCamera), [[camera, 1]]);
       assert.equal(Object.hasOwn(Object.prototype, 'occupied'), false, 'Object.prototype was written to');
     } finally {
       delete Object.prototype.occupied;
