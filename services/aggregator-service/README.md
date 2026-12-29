@@ -6,6 +6,7 @@ dashboard and the API gateway.
 | Event read | What it changes |
 |---|---|
 | `slot.updated.v1` | the status of one marked slot, keyed by `slot_id` (ids are lot-wide; `camera_id` is the camera holding it now) |
+| `slot.snapshot.v1` | every slot on the map, sent by the slot service at start and every minute: fills in slots that never changed while the aggregator listened, and removes slots taken off the map |
 | `dynamic.slot.detected.v1` | a free or taken gap between parked cars, keyed by (`camera_id`, `slot_id`) |
 | `vehicle.verified.v1` | whether a vehicle, keyed by (`camera_id`, `track_id`), is registered. **The plate is not kept, not even in memory** |
 | `crash.detected.v1` | the list of recent crash alerts |
@@ -17,16 +18,16 @@ in `ALLOWED_HOSTS` are served (421 otherwise; `/healthz` always answers).
 
 | Method | Path | Answer |
 |---|---|---|
-| `GET` | `/summary` | `{ updated_at, slots: { total, occupied, free, by_camera }, free_gaps: { total, by_fit }, vehicles: { registered, unregistered }, crashes: { recent } }` |
-| `GET` | `/slots` | `{ slots: [slot.updated events] }`, the latest per slot |
+| `GET` | `/summary` | `{ updated_at, slots: { total, occupied, free, by_camera: { camera: occupied slots } }, free_gaps: { total, by_fit }, vehicles: { registered, unregistered }, crashes: { recent } }` |
+| `GET` | `/slots` | `{ slots: [{ slot_id, status, camera_id (null when free), timestamp }] }` |
 | `GET` | `/gaps` | `{ gaps: [dynamic.slot.detected events] }`, the gaps free now |
 | `GET` | `/alerts` | `{ crashes: [newest first], unregistered_vehicles: [{ camera_id, track_id, timestamp }] }` |
 | `GET` | `/healthz`, `/readyz` | `/readyz` is 503 while the broker is not connected |
 
 ## How it behaves
 
-- One durable queue, `aggregator-service`, bound to the four keys. Each message is checked against the schema of its
-  routing key; anything invalid, not JSON or over 64 KB is dropped with one log line. Messages are always acknowledged:
+- One durable queue, `aggregator-service`, bound to the five keys. Each message is checked against the schema of its
+  routing key; anything invalid, not JSON or too big (64 KB, 256 KB for a snapshot) is dropped with one log line. Messages are always acknowledged:
   the work is in memory, so a retry could only repeat a bad message.
 - **Idempotent and ordered by event time**: a redelivered event changes nothing, and an event older than the one held
   for the same key is ignored, so a late message cannot move a slot back.
@@ -42,10 +43,8 @@ in `ALLOWED_HOSTS` are served (421 otherwise; `/healthz` always answers).
 
 ## Limits
 
-- **Slots it has not heard about are missing.** The slot service sends an event only when a slot changes, so the
-  totals cover only slots that changed since the aggregator started; after a restart the picture is empty and
-  `/readyz` still says ready. A slot removed from the map while free is never removed here. Fixing this needs the slot
-  service to send its full state, which is still to be decided.
+- **Up to a minute to fill in.** After a start or restart, slots that have not changed are known once the next
+  snapshot arrives (`SNAPSHOT_INTERVAL_SEC` in the slot service, 60); `/readyz` already says ready before that.
 - One instance only: the queue hands each message to one consumer, so two copies would each see only part of the events.
 
 ## Settings

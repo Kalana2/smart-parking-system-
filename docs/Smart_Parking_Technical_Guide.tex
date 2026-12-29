@@ -22,6 +22,7 @@
 \newcommand{\why}[1]{\par\noindent\textbf{Why:} #1\par}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 \setlist{itemsep=2pt,topsep=4pt}
+\emergencystretch=3em % long event names must wrap, not run into the margin
 \definecolor{done}{HTML}{2E7D32}
 \definecolor{todo}{HTML}{9E9E9E}
 \newcommand{\done}{\textcolor{done}{\textbf{built}}}
@@ -137,6 +138,7 @@ detection service that saw it.
 \code{plate.detected.v1} & anpr & verification, slot: the plate text of one tracked vehicle \\
 \code{vehicle.verified.v1} & verification & aggregator: registered or not, and the vehicle type; never the owner \\
 \code{slot.updated.v1} & slot & aggregator: a marked slot changed to free or occupied \\
+\code{slot.snapshot.v1} & slot & aggregator: every slot and its status, at start and every minute \\
 \code{dynamic.slot.detected.v1} & dynamic-slot & aggregator: a gap became free or was taken \\
 \code{crash.detected.v1} & crash-detection & aggregator: the vehicles, place, severity and rule of a possible crash \\
 \bottomrule
@@ -212,7 +214,9 @@ camera affects only its own copy.}
 (eight or more also corrects lens bend); a point more than 0.5\,m off is refused and named. Vehicles are placed by
 where they touch the ground, and a slot changes only after \code{CONFIRM_FRAMES} frames agree. Publishes
 \code{slot.updated.v1}. Learns slots from repeated parking outside the marked ones and suggests them for approval.
-Keeps its state and an outbox of unpublished events on disk, so a restart loses nothing.
+Keeps its state and an outbox of unpublished events on disk, so a restart loses nothing. Publishes
+\code{slot.snapshot.v1} (every slot, no plates) at start and every \code{SNAPSHOT_INTERVAL_SEC}, but not while
+changes still wait in the outbox.
 \why{a map in metres is what lets several cameras share one lot. A slot is freed only by the camera that occupied it,
 because a silent camera is not evidence that a car left.}
 
@@ -245,9 +249,9 @@ changes, and otherwise after \code{RESULT_TTL_SEC}. The owner is never put in th
 learn only what they need.}
 
 \subsection{Aggregator service (Node, port 3002)}
-\textbf{Does:} reads the four result events (\code{slot.updated}, \code{dynamic.slot.detected}, \code{vehicle.verified},
-\code{crash.detected}) from one durable queue and keeps the live picture of the lot in memory. Serves it read-only:
-\code{/summary} (counts per camera, free gaps by size, registered and unregistered vehicles, recent crashes),
+\textbf{Does:} reads the result events (\code{slot.updated}, \code{slot.snapshot}, \code{dynamic.slot.detected},
+\code{vehicle.verified}, \code{crash.detected}) from one durable queue and keeps the live picture of the lot in memory. Serves it read-only:
+\code{/summary} (occupied slots per camera, free gaps by size, registered and unregistered vehicles, recent crashes),
 \code{/slots}, \code{/gaps} and \code{/alerts}.
 \begin{itemize}
   \item Each event is checked against the schema of its routing key. An event older than the one held for the same
@@ -263,9 +267,10 @@ learn only what they need.}
 \end{itemize}
 \why{the dashboard and gateway need one place to ask ``what is the lot like now'' instead of reading six event streams.
 Keeping it in memory is the simplest store that answers that fast.}
-\textbf{Limit:} the slot service sends an event only when a slot changes, so the totals cover only slots that changed
-since the aggregator started, and a restart empties them. Closing this needs the slot service to publish its full state.
-One instance only.
+\textbf{Why a snapshot:} the slot service announces a slot only when it changes, so a reader that starts later would
+never hear of a slot that stays as it is. The periodic \code{slot.snapshot.v1} lists every slot with the time of its
+own last change, so it fills in the picture without ever outranking a real change sent after it, and it removes slots
+taken off the map. \textbf{Limit:} after a start, up to a minute passes before the first snapshot. One instance only.
 
 \subsection{Planned: history, api-gateway, dashboard}
 History (port 3003) will store sessions and alerts in PostgreSQL; the gateway (port 5000) will add JWT login and be the
