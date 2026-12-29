@@ -133,7 +133,7 @@ Web Dashboard (React + WebSocket)
 
 | #   | Service                  | Port | Description                                                                            |
 | --- | ------------------------ | ---- | -------------------------------------------------------------------------------------- |
-| 6   | **Verification Service** | 3001 | Validates detected plates against registered vehicle database (Express + Sequelize)    |
+| 6   | **Verification Service** | 3001 | Validates detected plates against registered vehicle database (Express + pg)           |
 | 7   | **Parking Aggregator**   | 3002 | Central brain — combines all service data into unified parking state (NestJS + Redis)  |
 | 8   | **History Service**      | 3003 | Event store for all parking sessions, entries, exits, and alerts (Express + Sequelize) |
 | 9   | **API Gateway**          | 5000 | Single entry point with JWT auth, rate limiting, and route proxying (NestJS)           |
@@ -231,7 +231,7 @@ smart-parking-system/
 │   │   ├── Dockerfile
 │   │   └── requirements.txt
 │   │
-│   ├── verification-service/              # Node.js — Express, Sequelize
+│   ├── verification-service/              # Node.js — Express, pg
 │   │   ├── src/
 │   │   │   ├── index.js
 │   │   │   ├── app.js
@@ -525,10 +525,12 @@ Camera → Detection Service (vehicle.detected)
 {
   "event_id": "uuid-string",
   "timestamp": "2026-05-01T10:30:02Z",
-  "plate_number": "ABC-1234",
+  "camera_id": "cam_01",
+  "track_id": 12,
+  "plate_number": "ABC1234",
   "registered": true,
-  "owner": "John Silva",
-  "vehicle_type": "car"
+  "vehicle_type": "car",
+  "plate_event_id": "uuid-string"
 }
 ```
 

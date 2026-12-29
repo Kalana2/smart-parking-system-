@@ -3,16 +3,16 @@ name: smart-parking-system-dev
 services:
   postgres:
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
   redis:
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   rabbitmq:
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
 
   detection-service:
     environment:
@@ -77,6 +77,7 @@ services:
       NODE_ENV: development
     volumes:
       - ./services/verification-service:/app
+      - /app/node_modules  # keep the installed packages: the source mount would hide them
 
   aggregator-service:
     environment:

@@ -19,3 +19,6 @@ core.*
 
 # Slot service map and learned data (created at runtime)
 services/slot-service/data/*.json
+
+# Node
+node_modules/
