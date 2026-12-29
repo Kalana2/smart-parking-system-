@@ -30,9 +30,7 @@ class Consumer:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,
@@ -54,9 +52,7 @@ class Consumer:
 			queue=queue_name,
 			routing_key=self.config.rabbitmq_consume_key,
 		)
-		self.channel.basic_consume(
-			queue=queue_name, on_message_callback=self._callback, auto_ack=True
-		)
+		self.channel.basic_consume(queue=queue_name, on_message_callback=self._callback, auto_ack=True)
 
 	def close(self):
 		self._should_stop = True
@@ -92,13 +88,15 @@ class Consumer:
 		boxes = [v["bbox"] for v in payload["vehicles"] if v["class"] in VEHICLE_CLASSES]
 
 		for change in tracker.update(find_gaps(boxes), now):
-			self._unsent.append({
-				**change,
-				"event_id": str(uuid.uuid4()),
-				"timestamp": payload["timestamp"],
-				"camera_id": camera_id,
-				"stable_since": change["stable_since"].isoformat().replace("+00:00", "Z"),
-			})
+			self._unsent.append(
+				{
+					**change,
+					"event_id": str(uuid.uuid4()),
+					"timestamp": payload["timestamp"],
+					"camera_id": camera_id,
+					"stable_since": change["stable_since"].isoformat().replace("+00:00", "Z"),
+				}
+			)
 		self._flush()
 
 	def _flush(self):

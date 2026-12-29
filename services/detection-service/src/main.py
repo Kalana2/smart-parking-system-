@@ -217,10 +217,7 @@ def stream():
 		while not state.stop_event.is_set():
 			frame = state.get_frame()
 			if frame:
-				yield (
-					f"--{boundary}\r\n"
-					"Content-Type: image/jpeg\r\n\r\n"
-				).encode("utf-8") + frame + b"\r\n"
+				yield (f"--{boundary}\r\nContent-Type: image/jpeg\r\n\r\n").encode("utf-8") + frame + b"\r\n"
 			time.sleep(interval)
 
 	return StreamingResponse(

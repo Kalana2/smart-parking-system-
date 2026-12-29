@@ -14,6 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parent))
 from mapping import CameraMap
 from scene import GRID, make, to_pixel
 
+
 def test_projection_is_exact_for_exact_clicks():
 	camera = make()
 	for ground in ([4.2, 6.1], [7.5, 11.3], [1.0, 1.0]):
@@ -145,7 +146,12 @@ def test_picture_size_must_make_sense():
 def test_the_stored_lens_value_is_not_rounded_so_a_saved_calibration_reloads():
 	camera = make(k1=0.15)
 	assert camera.to_dict()["distortion"] == camera.distortion
-	again = CameraMap(**{k: camera.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")})
+	again = CameraMap(
+		**{
+			k: camera.to_dict()[k]
+			for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")
+		}
+	)
 	assert again.error_m == pytest.approx(camera.error_m, abs=1e-9)
 
 

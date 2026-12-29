@@ -17,9 +17,7 @@ class Publisher:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,

@@ -16,9 +16,7 @@ from slot_manager import MAX_SLOTS
 from test_slot_manager import SLOT_A, SLOT_B, car, make_manager
 
 SCHEMAS = Path(__file__).resolve().parents[3] / "shared/events"
-SNAPSHOT = Draft202012Validator(
-	__import__("json").loads((SCHEMAS / "slot.snapshot.v1.json").read_text()), format_checker=FormatChecker()
-)
+SNAPSHOT = Draft202012Validator(__import__("json").loads((SCHEMAS / "slot.snapshot.v1.json").read_text()), format_checker=FormatChecker())
 
 
 def valid(snapshot):
@@ -107,9 +105,13 @@ def test_a_failed_snapshot_is_tried_again_next_time(tmp_path, capsys):
 
 def test_the_publisher_sends_a_snapshot_under_its_own_key_and_checks_it(tmp_path):
 	config = SimpleNamespace(
-		publish_schema_path=str(SCHEMAS / "slot.updated.v1.json"), snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"),
-		rabbitmq_exchange="events", rabbitmq_publish_key="slot.updated.v1", rabbitmq_snapshot_key="slot.snapshot.v1",
-		rabbitmq_retry_max=0, rabbitmq_retry_base_sec=0.1,
+		publish_schema_path=str(SCHEMAS / "slot.updated.v1.json"),
+		snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"),
+		rabbitmq_exchange="events",
+		rabbitmq_publish_key="slot.updated.v1",
+		rabbitmq_snapshot_key="slot.snapshot.v1",
+		rabbitmq_retry_max=0,
+		rabbitmq_retry_base_sec=0.1,
 	)
 	publisher = Publisher(config)
 	sent = []

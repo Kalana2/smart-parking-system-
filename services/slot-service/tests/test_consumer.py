@@ -30,7 +30,14 @@ def config(tmp_path):
 
 class FakePublisher(Publisher):
 	def __init__(self, cfg):
-		super().__init__(SimpleNamespace(publish_schema_path=cfg.publish_schema_path, snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"), rabbitmq_publish_key="slot.updated.v1", rabbitmq_snapshot_key="slot.snapshot.v1"))
+		super().__init__(
+			SimpleNamespace(
+				publish_schema_path=cfg.publish_schema_path,
+				snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"),
+				rabbitmq_publish_key="slot.updated.v1",
+				rabbitmq_snapshot_key="slot.snapshot.v1",
+			)
+		)
 		self.sent, self.fail = [], False
 
 	def _publish(self, payload, validator, routing_key, retries=None):
@@ -45,7 +52,9 @@ def setup(tmp_path):
 	cfg = config(tmp_path)
 	outbox = Outbox()
 	manager = SlotManager(cfg.map_path, camera_timeout_sec=10, outbox=outbox)
-	manager.set_camera("cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]])
+	manager.set_camera(
+		"cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]
+	)
 	manager.set_slots([{"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]]}])
 	learner = SlotLearner(str(tmp_path / "learner.json"), 180, 60, 3)
 	publisher = FakePublisher(cfg)
@@ -53,13 +62,15 @@ def setup(tmp_path):
 
 
 def vehicles_message(second, vehicles):
-	return json.dumps({
-		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
-		"timestamp": f"2026-01-01T00:00:{second:02d}Z",
-		"frame_id": second,
-		"camera_id": "cam",
-		"vehicles": vehicles,
-	}).encode()
+	return json.dumps(
+		{
+			"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
+			"timestamp": f"2026-01-01T00:00:{second:02d}Z",
+			"frame_id": second,
+			"camera_id": "cam",
+			"vehicles": vehicles,
+		}
+	).encode()
 
 
 CAR = [{"track_id": 7, "class": "car", "bbox": [45, 40, 55, 50], "confidence": 0.9}]
@@ -80,8 +91,14 @@ def test_plate_event_labels_the_vehicle_without_touching_the_slot(tmp_path):
 	app = setup(tmp_path)
 	deliver(app.consumer, VEHICLE, vehicles_message(1, CAR))
 	plate = {
-		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818", "timestamp": "2026-01-01T00:00:02Z", "frame_id": 1,
-		"camera_id": "cam", "track_id": 7, "bbox": [0, 0, 1, 1], "plate_text": "ABC1234", "confidence": 0.9,
+		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
+		"timestamp": "2026-01-01T00:00:02Z",
+		"frame_id": 1,
+		"camera_id": "cam",
+		"track_id": 7,
+		"bbox": [0, 0, 1, 1],
+		"plate_text": "ABC1234",
+		"confidence": 0.9,
 	}
 	deliver(app.consumer, PLATE, json.dumps(plate).encode())
 	state = app.manager.get_state("A1")

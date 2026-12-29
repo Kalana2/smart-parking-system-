@@ -78,14 +78,10 @@ def load_config():
 		rabbitmq_user=_get_env("RABBITMQ_USER", "parking_admin"),
 		rabbitmq_password=_get_env("RABBITMQ_PASSWORD", "parking_password"),
 		rabbitmq_exchange=os.getenv("RABBITMQ_EXCHANGE", "events"),
-		rabbitmq_consume_key=os.getenv(
-			"RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"
-		),
+		rabbitmq_consume_key=os.getenv("RABBITMQ_CONSUME_KEY", "vehicle.detected.v1"),
 		rabbitmq_publish_key=os.getenv("RABBITMQ_PUBLISH_KEY", "plate.detected.v1"),
 		rabbitmq_retry_max=_get_int("RABBITMQ_RETRY_MAX", "5", minimum=0),
-		rabbitmq_retry_base_sec=_get_float(
-			"RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1
-		),
+		rabbitmq_retry_base_sec=_get_float("RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1),
 		consume_schema_path=_get_env(
 			"EVENT_SCHEMA_CONSUME_PATH",
 			"/app/shared/events/vehicle.detected.v1.json",
@@ -94,18 +90,10 @@ def load_config():
 			"EVENT_SCHEMA_PUBLISH_PATH",
 			"/app/shared/events/plate.detected.v1.json",
 		),
-		camera_urls=parse_camera_urls(
-			_get_env("CAMERA_URLS", "cam_01=http://detection-service:8001")
-		),
+		camera_urls=parse_camera_urls(_get_env("CAMERA_URLS", "cam_01=http://detection-service:8001")),
 		ocr_language=os.getenv("OCR_LANGUAGE", "en"),
-		ocr_interval_sec=_get_float(
-			"OCR_INTERVAL_SEC", "3.0", minimum=0.0
-		),
-		ocr_min_confidence=_get_float(
-			"OCR_MIN_CONFIDENCE", "0.4", minimum=0.0, maximum=1.0
-		),
+		ocr_interval_sec=_get_float("OCR_INTERVAL_SEC", "3.0", minimum=0.0),
+		ocr_min_confidence=_get_float("OCR_MIN_CONFIDENCE", "0.4", minimum=0.0, maximum=1.0),
 		plate_model_path=os.getenv("PLATE_MODEL_PATH", ""),
-		snapshot_timeout_sec=_get_float(
-			"SNAPSHOT_TIMEOUT_SEC", "5.0", minimum=0.1
-		),
+		snapshot_timeout_sec=_get_float("SNAPSHOT_TIMEOUT_SEC", "5.0", minimum=0.1),
 	)

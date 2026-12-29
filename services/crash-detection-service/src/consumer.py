@@ -15,8 +15,15 @@ class Consumer:
 		self.publisher = publisher
 		self.on_change = on_change
 		self.analyzer = MotionAnalyzer(
-			config.min_moving_px_s, config.sudden_stop_min_speed_px_s, config.velocity_drop_ratio, config.window_sec,
-			config.heading_change_deg, config.iou_threshold, config.cooldown_sec, config.stale_sec, config.max_jump_px_s,
+			config.min_moving_px_s,
+			config.sudden_stop_min_speed_px_s,
+			config.velocity_drop_ratio,
+			config.window_sec,
+			config.heading_change_deg,
+			config.iou_threshold,
+			config.cooldown_sec,
+			config.stale_sec,
+			config.max_jump_px_s,
 		)
 		self._unsent = []
 		self.validator = self._load_schema(config.consume_schema_path)
@@ -30,9 +37,7 @@ class Consumer:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,
@@ -54,9 +59,7 @@ class Consumer:
 			queue=queue_name,
 			routing_key=self.config.rabbitmq_consume_key,
 		)
-		self.channel.basic_consume(
-			queue=queue_name, on_message_callback=self._callback, auto_ack=True
-		)
+		self.channel.basic_consume(queue=queue_name, on_message_callback=self._callback, auto_ack=True)
 
 	def close(self):
 		self._should_stop = True
@@ -87,15 +90,17 @@ class Consumer:
 			raise ValueError("timestamp has no time zone")  # it would be read as this host's local time
 		t = stamp.timestamp()
 		for alert in self.analyzer.update(payload["camera_id"], payload["vehicles"], t):
-			self._unsent.append({
-				"event_id": str(uuid.uuid4()),
-				"timestamp": payload["timestamp"],
-				"camera_id": alert["camera_id"],
-				"track_ids": alert["track_ids"],
-				"severity": alert["severity"],
-				"location": alert["location"],
-				"reason": alert["reason"],
-			})
+			self._unsent.append(
+				{
+					"event_id": str(uuid.uuid4()),
+					"timestamp": payload["timestamp"],
+					"camera_id": alert["camera_id"],
+					"track_ids": alert["track_ids"],
+					"severity": alert["severity"],
+					"location": alert["location"],
+					"reason": alert["reason"],
+				}
+			)
 		self._flush()
 
 	def _flush(self):

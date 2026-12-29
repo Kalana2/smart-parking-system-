@@ -114,7 +114,13 @@ def test_frames_out_of_order_or_repeated_are_ignored():
 
 
 def test_broken_boxes_are_skipped_not_fatal():
-	frames = [[{"track_id": 1, "class": "car", "bbox": [10, 10, 10, 10]}, {"track_id": 2, "class": "car", "bbox": [50, 50, 20, 20]}, car(3, 300, 200)]] * 5
+	frames = [
+		[
+			{"track_id": 1, "class": "car", "bbox": [10, 10, 10, 10]},
+			{"track_id": 2, "class": "car", "bbox": [50, 50, 20, 20]},
+			car(3, 300, 200),
+		]
+	] * 5
 	assert run(MotionAnalyzer(), frames) == []
 
 
@@ -181,12 +187,14 @@ def test_a_harmless_pass_by_does_not_hide_a_real_stop_a_few_seconds_later():
 def test_old_alert_records_are_forgotten():
 	analyzer = MotionAnalyzer(cooldown_sec=1)
 	for track in range(50):
-		run(analyzer, [[car(track * 2 + 1, 300, 200), car(track * 2 + 2, 700 - 40 * i, 200)] for i in range(25)], start=1000.0 + track * 100)
+		run(
+			analyzer, [[car(track * 2 + 1, 300, 200), car(track * 2 + 2, 700 - 40 * i, 200)] for i in range(25)], start=1000.0 + track * 100
+		)
 	assert analyzer.remembered_alerts() <= 4
 
 
 def test_a_huge_number_in_a_box_skips_only_that_vehicle():
-	broken = {"track_id": 9, "class": "car", "bbox": [0, 0, 10 ** 400, 10]}
+	broken = {"track_id": 9, "class": "car", "bbox": [0, 0, 10**400, 10]}
 	frames = [[broken] + vehicles for vehicles in crash_frames()]
 	assert reasons(run(MotionAnalyzer(), frames)) == [("overlap", "high", [1, 2])]
 

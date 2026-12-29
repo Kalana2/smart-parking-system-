@@ -41,9 +41,7 @@ publisher = Publisher(config)
 
 @app.on_event("startup")
 def on_startup():
-	worker = threading.Thread(
-		target=_consumer_loop, args=(state, config, publisher), daemon=True
-	)
+	worker = threading.Thread(target=_consumer_loop, args=(state, config, publisher), daemon=True)
 	worker.start()
 
 

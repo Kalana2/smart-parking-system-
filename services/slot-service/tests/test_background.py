@@ -15,7 +15,9 @@ from mapping import CameraMap
 from scene import HEIGHT, WIDTH, make, to_pixel
 
 # Pixel (x, y) of a 100x100 picture is map position (x / 10, y / 10) metres.
-CAMERA = CameraMap("cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]])
+CAMERA = CameraMap(
+	"cam", [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]
+)
 
 
 def test_bounds_cover_cameras_and_slots_with_a_margin():

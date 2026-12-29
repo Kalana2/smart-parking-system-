@@ -103,7 +103,14 @@ class SlotLearner:
 				# Only the same vehicle extends a stay, so cars passing the spot one after another never add up to a parked one.
 				stay = next((s for s in self._stays if s["key"] == key and near(s)), None)
 				if stay is None:  # unless a tracker has just renumbered the car that was sitting here
-					stay = next((s for s in self._stays if id(s) not in used and s["key"] not in keys_now and now - s["last"] <= HANDOVER_SEC and near(s)), None)
+					stay = next(
+						(
+							s
+							for s in self._stays
+							if id(s) not in used and s["key"] not in keys_now and now - s["last"] <= HANDOVER_SEC and near(s)
+						),
+						None,
+					)
 					if stay is not None:
 						stay["key"] = key
 				if stay is None:
@@ -123,7 +130,10 @@ class SlotLearner:
 
 	def _count_visit(self, stay, now):
 		for visit in self._visits:
-			if stay["start"] - visit["t"] <= MERGE_GAP_SEC and math.dist((visit["x"], visit["y"]), (stay["x"], stay["y"])) <= CLUSTER_RADIUS_M:
+			if (
+				stay["start"] - visit["t"] <= MERGE_GAP_SEC
+				and math.dist((visit["x"], visit["y"]), (stay["x"], stay["y"])) <= CLUSTER_RADIUS_M
+			):
 				stay["visit"], visit["t"] = visit["id"], now  # the same parking, seen again after a gap or by another camera
 				return
 		visit = {"id": self._next_id, "x": stay["x"], "y": stay["y"], "t": now}
@@ -143,10 +153,15 @@ class SlotLearner:
 				continue
 			near = next((c for c in clusters if math.dist((c["x"], c["y"]), (visit["x"], visit["y"])) <= CLUSTER_RADIUS_M), None)
 			if near is None:
-				clusters.append({
-					"x": visit["x"], "y": visit["y"], "n": 1, "members": [visit],
-					"id": f"s{round(visit['x'] * 10)}_{round(visit['y'] * 10)}",  # from the first visit, so it stays put
-				})
+				clusters.append(
+					{
+						"x": visit["x"],
+						"y": visit["y"],
+						"n": 1,
+						"members": [visit],
+						"id": f"s{round(visit['x'] * 10)}_{round(visit['y'] * 10)}",  # from the first visit, so it stays put
+					}
+				)
 			else:
 				near["x"] += (visit["x"] - near["x"]) / (near["n"] + 1)
 				near["y"] += (visit["y"] - near["y"]) / (near["n"] + 1)
@@ -161,7 +176,9 @@ class SlotLearner:
 			for cluster in self._clusters():
 				if cluster["n"] < self._min_visits:
 					continue
-				nearest = min(existing.values(), key=lambda shape: shape.distance(Polygon(_rect(cluster["x"], cluster["y"], 0))), default=None)
+				nearest = min(
+					existing.values(), key=lambda shape: shape.distance(Polygon(_rect(cluster["x"], cluster["y"], 0))), default=None
+				)
 				polygon = _rect(cluster["x"], cluster["y"], _long_axis(nearest) if nearest else math.pi / 2)
 				shape = Polygon(polygon)
 				if any(shape.intersection(other).area > 0.3 * shape.area for other in existing.values()):
