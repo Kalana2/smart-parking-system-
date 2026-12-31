@@ -138,7 +138,7 @@ detection service that saw it.
 \code{plate.detected.v1} & anpr & verification, slot: the plate text of one tracked vehicle \\
 \code{vehicle.verified.v1} & verification & aggregator, history: registered or not, and the vehicle type; never the owner \\
 \code{slot.updated.v1} & slot & aggregator, history: a marked slot changed to free or occupied \\
-\code{slot.snapshot.v1} & slot & aggregator, history: every slot and its status, at start and every minute \\
+\code{slot.snapshot.v1} & slot & aggregator, history: every slot and its status, every minute \\
 \code{dynamic.slot.detected.v1} & dynamic-slot & aggregator: a gap became free or was taken \\
 \code{crash.detected.v1} & crash-detection & aggregator, history: the vehicles, place, severity and rule of a possible crash \\
 \bottomrule
@@ -216,8 +216,8 @@ camera affects only its own copy.}
 where they touch the ground, and a slot changes only after \code{CONFIRM_FRAMES} frames agree. Publishes
 \code{slot.updated.v1}. Learns slots from repeated parking outside the marked ones and suggests them for approval.
 Keeps its state and an outbox of unpublished events on disk, so a restart loses nothing. Publishes
-\code{slot.snapshot.v1} (every slot, no plates) at start and every \code{SNAPSHOT_INTERVAL_SEC}, but not while
-changes still wait in the outbox.
+\code{slot.snapshot.v1} (every slot, no plates) every \code{SNAPSHOT_INTERVAL_SEC}, but not while changes still wait in
+the outbox, and not right after a start, so the cameras can report parked cars first.
 \why{a map in metres is what lets several cameras share one lot. A slot is freed only by the camera that occupied it,
 because a silent camera is not evidence that a car left.}
 

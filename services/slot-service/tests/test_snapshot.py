@@ -126,3 +126,23 @@ def test_the_publisher_sends_a_snapshot_under_its_own_key_and_checks_it(tmp_path
 	else:
 		raise AssertionError("an invalid snapshot was sent")
 	assert len(sent) == 1
+
+
+def test_the_first_snapshot_waits_an_interval_so_cameras_can_report_first(tmp_path):
+	# Without its saved state every slot starts free: announcing that would end the stays of cars that are still parked.
+	class OneRound:
+		def __init__(self):
+			self.rounds = 0
+			self.stop_event = self
+
+		def is_set(self):
+			return self.rounds > 0
+
+		def wait(self, _seconds):
+			self.rounds += 1
+
+	outbox, publisher, manager = Outbox(), SnapshotPublisher(), make_manager(tmp_path, slots=[SLOT_A])
+	main._flush_loop(OneRound(), outbox, publisher, manager, 60)
+	assert publisher.sent == []
+	main._flush_loop(OneRound(), outbox, publisher, manager, 0)
+	assert len(publisher.sent) == 1

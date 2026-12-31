@@ -63,7 +63,8 @@ def maybe_snapshot(outbox, publisher, manager, last, now, interval):
 def _flush_loop(state, outbox, publisher, manager, snapshot_interval):
 	"""Sends events the API queued (a deleted slot or camera), even while no camera frames arrive, and the periodic
 	snapshot that lets a reader that started later know every slot."""
-	last_snapshot = None
+	# Not at once: if the saved state is lost every slot starts free, and saying so would end the stays of cars still parked.
+	last_snapshot = time.monotonic()
 	while not state.stop_event.is_set():
 		outbox.flush(publisher.publish)
 		last_snapshot = maybe_snapshot(outbox, publisher, manager, last_snapshot, time.monotonic(), snapshot_interval)
