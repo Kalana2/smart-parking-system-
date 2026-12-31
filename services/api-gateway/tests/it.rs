@@ -132,14 +132,22 @@ impl Behind {
         let seen = self.seen.clone();
         let app = Router::new().fallback(async move |request: Request| {
             let line = format!("{} {}", request.method(), request.uri());
-            let slow = request.uri().path() == "/gaps";
+            let wait = match (request.uri().path(), request.uri().query()) {
+                ("/gaps", _) => 60,
+                (_, Some("wait")) => 2,
+                _ => 0,
+            };
+            let status = match (request.method().as_str(), request.uri().path()) {
+                ("DELETE", _) => StatusCode::NO_CONTENT,
+                (_, "/vehicles/MISSING1") => StatusCode::NOT_FOUND,
+                (_, "/vehicles/BROKEN1") => StatusCode::INTERNAL_SERVER_ERROR,
+                _ => StatusCode::CREATED,
+            };
             let headers = format!("{:?}", request.headers()).to_lowercase();
             let body = String::from_utf8(request.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
             seen.lock().unwrap().push((line.clone(), headers, body));
-            if slow {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-            }
-            (StatusCode::CREATED, [("x-inside", "secret")], Json(json!({ "got": line })))
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            (status, [("x-inside", "secret")], Json(json!({ "got": line })))
         });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -318,6 +326,10 @@ async fn gw5_gw6_gw11_nothing_without_the_right_token() {
         for (method, path) in [("DELETE", "/api/vehicles"), ("POST", "/api/parking/status"), ("DELETE", "/api/history/sessions")] {
             assert_eq!(gateway.ask(method, path, &sign, "").status, 405, "{method} {path}");
         }
+        for (method, path) in [("GET", "/api/auth/login"), ("POST", "/healthz")] {
+            let answer = gateway.ask(method, path, "", "");
+            assert_eq!((answer.status, answer.body), (405, json!({ "error": "method not allowed" })), "{method} {path}");
+        }
         assert_eq!(rig.behind.take(), vec![], "something was passed on");
     })
     .await;
@@ -348,14 +360,16 @@ async fn gw7_to_gw12_what_is_passed_on() {
         let sign =
             format!("Authorization: Bearer {admin}\r\nContent-Type: application/json\r\nCookie: mine=1\r\nX-Forwarded-For: 1.2.3.4\r\n");
         let vehicle = r#"{"plate_number":"ABC-1234"}"#;
-        for (method, path, inside, body) in [
-            ("GET", "/api/vehicles?limit=2&offset=4", "/vehicles?limit=2&offset=4", ""),
-            ("POST", "/api/vehicles", "/vehicles", vehicle),
-            ("GET", "/api/vehicles/abc-1234", "/vehicles/ABC1234", ""),
-            ("PUT", "/api/vehicles/ABC1234", "/vehicles/ABC1234", vehicle),
-            ("DELETE", "/api/vehicles/ABC1234", "/vehicles/ABC1234", ""),
+        for (method, path, inside, body, status) in [
+            ("GET", "/api/vehicles?limit=2&offset=4", "/vehicles?limit=2&offset=4", "", 201),
+            ("POST", "/api/vehicles", "/vehicles", vehicle, 201),
+            ("GET", "/api/vehicles/abc-1234", "/vehicles/ABC1234", "", 201),
+            ("GET", "/api/vehicles/missing1", "/vehicles/MISSING1", "", 404),
+            ("GET", "/api/vehicles/broken1", "/vehicles/BROKEN1", "", 500),
+            ("PUT", "/api/vehicles/ABC1234", "/vehicles/ABC1234", vehicle, 201),
+            ("DELETE", "/api/vehicles/ABC1234", "/vehicles/ABC1234", "", 204),
         ] {
-            assert_eq!(gateway.ask(method, path, &sign, body).status, 201, "{method} {path}");
+            assert_eq!(gateway.ask(method, path, &sign, body).status, status, "{method} {path}");
             let seen = rig.behind.take();
             assert_eq!((seen.len(), &seen[0].0, &seen[0].2), (1, &format!("{method} {inside}"), &body.to_string()));
             // GW12
@@ -364,6 +378,12 @@ async fn gw7_to_gw12_what_is_passed_on() {
                 assert!(!seen[0].1.contains(private), "{private}: {}", seen[0].1);
             }
         }
+
+        // HEAD tells the length that GET has.
+        let head = gateway.ask("HEAD", "/api/vehicles", &sign, "");
+        let length = json!({ "got": "HEAD /vehicles" }).to_string().len();
+        assert_eq!((head.status, head.head.contains(&format!("content-length: {length}"))), (201, true), "{}", head.head);
+        rig.behind.take();
 
         // GW10
         for plate in
@@ -395,6 +415,44 @@ async fn gw13_a_service_that_is_down_or_silent() {
     .await;
 }
 
+// GW13
+#[tokio::test(flavor = "multi_thread")]
+async fn gw13_an_answer_that_is_cut_off_or_too_big() {
+    with_rig("", |rig| async move {
+        let service = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = service.local_addr().unwrap().to_string();
+        std::thread::spawn(move || {
+            for (promised, sent) in [(100, 50), (9_000_000, 9_000_000)] {
+                let (mut stream, _) = service.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {promised}\r\n\r\n{}", "x".repeat(sent));
+            }
+        });
+        let gateway = rig.start(&[("HISTORY_ADDR", &address)]);
+        let token = gateway.token("viewer@example.org");
+        for case in ["cut off", "too big"] {
+            let answer = gateway.get("/api/history/sessions", &token);
+            assert_eq!((answer.status, answer.body), (502, json!({ "error": "a service gave an unusable answer" })), "{case}");
+        }
+    })
+    .await;
+}
+
+// GW23
+#[tokio::test(flavor = "multi_thread")]
+async fn gw23_a_stop_waits_for_the_answers_in_progress() {
+    with_rig("", |rig| async move {
+        let gateway = rig.start(&[]);
+        let token = gateway.token("viewer@example.org");
+        let mut stream = gateway.connect();
+        write!(stream, "GET /api/parking/slots?wait HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n\r\n").unwrap();
+        wait_until("the service has the request", || !rig.behind.seen.lock().unwrap().is_empty());
+        gateway.stop();
+        assert_eq!(read_answer(&mut stream).unwrap().status, 201);
+    })
+    .await;
+}
+
 // GW14, GW15
 #[tokio::test(flavor = "multi_thread")]
 async fn gw14_gw15_limits() {
@@ -405,9 +463,17 @@ async fn gw14_gw15_limits() {
             assert_eq!(gateway.ask("POST", "/api/auth/login", "", "").status, 415);
         }
         let (admin, viewer) = (gateway.token("admin@example.org"), gateway.token("viewer@example.org"));
+        let started = Instant::now();
         assert_eq!(gateway.login("viewer@example.org", "wrong").status, 401);
+        let hashed = started.elapsed();
+        let mut fastest = Duration::MAX;
+        for _ in 0..5 {
+            let started = Instant::now();
+            assert_eq!(gateway.login("viewer@example.org", PASSWORD).status, 429);
+            fastest = fastest.min(started.elapsed());
+        }
+        assert!(fastest < hashed / 3, "a refused login computed a hash: {fastest:?}, {hashed:?}");
         let refused = gateway.login("viewer@example.org", PASSWORD);
-        assert_eq!(refused.status, 429);
         assert!(refused.head.contains("retry-after: "), "{}", refused.head);
 
         for _ in 0..4 {
@@ -607,4 +673,20 @@ fn gw22_the_port_is_local() {
     let ports: Vec<&str> = gateway.split("ports:\n").nth(1).unwrap().lines().take_while(|l| l.starts_with("      - ")).collect();
     assert_eq!(ports.len(), 1, "{ports:?}");
     assert!(ports[0].starts_with("      - \"127.0.0.1:"), "{ports:?}");
+}
+
+// GW24
+#[test]
+fn gw24_compose_passes_the_limits_on() {
+    let compose = include_str!("../../../docker-compose.yml");
+    let gateway = compose.split("\n  api-gateway:\n").nth(1).unwrap().split("\n  frontend:\n").next().unwrap();
+    for (name, default) in [
+        ("TOKEN_TTL_SEC", 3600),
+        ("LOGIN_PER_MIN", 10),
+        ("REQUESTS_PER_MIN", 300),
+        ("CONNECTIONS_PER_ADDR", 64),
+        ("UPSTREAM_TIMEOUT_SEC", 10),
+    ] {
+        assert!(gateway.contains(&format!("      {name}: ${{{name}:-{default}}}\n")), "{name}");
+    }
 }

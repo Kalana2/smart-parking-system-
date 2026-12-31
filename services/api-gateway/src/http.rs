@@ -91,12 +91,13 @@ pub fn router(app: App) -> Router {
         .route("/api/history/alerts", history("/alerts"))
         .route("/api/history/vehicle/{plate}", get(vehicle_history))
         .fallback(async || problem(StatusCode::NOT_FOUND, "not found"))
-        .method_not_allowed_fallback(async || problem(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"))
+        .method_not_allowed_fallback(wrong_method)
         .layer(middleware::from_fn_with_state(app.clone(), signed_in))
         // Below here no token is needed.
         .route("/api/auth/login", post(login))
         .route("/readyz", get(readyz))
         .route("/healthz", get(async || Json(json!({ "status": "ok" }))))
+        .method_not_allowed_fallback(wrong_method) // again: it covers only the routes above it
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::from_fn(watched))
         .with_state(app)
@@ -106,8 +107,12 @@ fn problem(status: StatusCode, reason: &str) -> Response {
     (status, Json(json!({ "error": reason }))).into_response()
 }
 
+async fn wrong_method() -> Response {
+    problem(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
+}
+
 fn too_many(wait: Duration) -> Response {
-    let seconds = wait.as_secs().max(1);
+    let seconds = wait.as_secs() + 1; // rounded up, or whoever waits exactly this long is refused again
     let mut answer = problem(StatusCode::TOO_MANY_REQUESTS, "too many requests, try again later");
     answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
     answer
@@ -292,6 +297,13 @@ fn clean_plate(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_waits_as_long_as_told_is_let_in() {
+        for (wait, told) in [(1, "1"), (999, "1"), (59_900, "60")] {
+            assert_eq!(too_many(Duration::from_millis(wait)).headers()[header::RETRY_AFTER], told);
+        }
+    }
 
     #[test]
     fn a_plate_can_hold_nothing_that_means_something_in_a_path() {

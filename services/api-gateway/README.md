@@ -32,7 +32,7 @@ Running `create-user` again for the same email replaces its password and role. T
 
 Send the token in the `Authorization` header, after the word `Bearer`. Queries, bodies, statuses and answers are those of the
 service behind the path; see its README. The gateway's own errors are `{ "error": reason }`: 401 not signed in, 403 not allowed,
-429 too often (with `Retry-After`), 502 a service is down, 504 it did not answer in time.
+429 too often (with `Retry-After`), 502 a service is down or its answer was cut off or over 8 MB, 504 it did not answer in time.
 
 **Roles:** a `viewer` reads the lot and its history, plates included. An `admin` also manages registered vehicles, which hold
 their owners.
@@ -71,7 +71,8 @@ table is already used by the history service in the same database, and each woul
 
 ## Settings
 
-Read once at start; a bad value stops the gateway with a reason. In compose the port is `API_PORT`.
+Read once at start; a bad value stops the gateway with a reason. In compose the port is `API_PORT`; the limits and `TOKEN_TTL_SEC` are read
+from `.env` under the names below.
 
 | Name | Default |
 |---|---|
