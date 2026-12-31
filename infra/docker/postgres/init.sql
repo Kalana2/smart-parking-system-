@@ -50,10 +50,11 @@ CREATE TABLE alerts (
 );
 CREATE INDEX alerts_created ON alerts (created_at);
 
+-- Owned by the API gateway, which also creates it at start if it is missing (services/api-gateway/src/users.rs).
 CREATE TABLE users (
     id            SERIAL PRIMARY KEY,
     email         VARCHAR(254) UNIQUE NOT NULL,
     password_hash VARCHAR(100) NOT NULL,
-    role          VARCHAR(20) NOT NULL DEFAULT 'user',
+    role          VARCHAR(20) NOT NULL DEFAULT 'viewer',  -- or 'admin'
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

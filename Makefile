@@ -27,6 +27,7 @@ test-node:
 # The tests that need Postgres and RabbitMQ say SKIPPED unless TEST_DATABASE_URL and TEST_AMQP_URL are set (see the service's README).
 test-rust:
 	cd services/history-service && cargo test
+	cd services/api-gateway && cargo test
 
 # The technical guide: built twice (for the contents page) in docs/build/ (git-ignored), then the PDF is copied to docs/.
 docs:
