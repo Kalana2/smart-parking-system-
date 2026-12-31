@@ -353,6 +353,10 @@ async fn ac6_a_repeat_is_compared_with_the_latest_stay_not_the_first() {
         record(&db.store, &events).await;
         record(&db.store, &events[2..3]).await;
         assert_eq!(stays(&db.store).await, [stay("A1", "cam-1", 5, 0, Some(10)), stay("A1", "cam-1", 6, 20, Some(30))]);
+        // A handover and an exit at the same moment.
+        let handover = occupied(60, "A2", "cam-2", 8);
+        record(&db.store, &[occupied(40, "A2", "cam-1", 5), handover.clone(), freed(60, "A2", "cam-2", 8), handover]).await;
+        assert_eq!(stays(&db.store).await[2..], [stay("A2", "cam-2", 8, 40, Some(60))]);
     })
     .await;
 }
@@ -386,7 +390,16 @@ async fn ac32_calls_that_never_end_do_not_use_up_the_connections() {
         let give_up = || tokio::time::timeout(std::time::Duration::from_secs(1), db.store.active());
         let stuck = tokio::join!(give_up(), give_up(), give_up(), give_up(), give_up());
         assert!(stuck.0.is_err() && stuck.1.is_err() && stuck.2.is_err() && stuck.3.is_err() && stuck.4.is_err(), "nothing was stuck");
+        let event = occupied(0, "A1", "cam-1", 5);
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(1), db.store.record(&event)).await.is_err());
         assert!(db.store.alerts(None, &ALL).await.unwrap().is_empty());
+        // Nor may they go on waiting inside Postgres, whose connections all services share.
+        let waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        let started = std::time::Instant::now();
+        while sqlx::query_scalar::<_, i64>(waiting).fetch_one(&db.pool).await.unwrap() > 0 {
+            assert!(started.elapsed() < std::time::Duration::from_secs(12), "abandoned calls still wait in the database");
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
         lock.rollback().await.unwrap();
     })
     .await;

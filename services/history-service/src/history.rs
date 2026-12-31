@@ -26,7 +26,6 @@ pub struct OpenSession {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastSession {
     pub holder: Holder,
-    pub entry: OffsetDateTime,
     pub holder_since: OffsetDateTime,
     pub exit: OffsetDateTime,
 }
@@ -50,7 +49,7 @@ pub fn on_occupied(open: Option<&OpenSession>, last: Option<&LastSession>, holde
     // Before the last exit it is a late copy, unless it names a vehicle announced after the last holder: then its camera's
     // clock is a little behind, and dropping it would lose the whole stay.
     let late_copy = at < last.exit && (same_vehicle || at <= last.holder_since);
-    if late_copy || (same_vehicle && at == last.entry) { OnOccupied::Ignore } else { OnOccupied::Open(at.max(last.exit)) }
+    if late_copy || (same_vehicle && at == last.holder_since) { OnOccupied::Ignore } else { OnOccupied::Open(at.max(last.exit)) }
 }
 
 /// May a plate stored for the new holder be put on a session that is handed over?
@@ -110,7 +109,7 @@ mod tests {
     }
 
     fn last(entry: i64, exit: i64) -> LastSession {
-        LastSession { holder: holder("cam-1", 5), entry: at(entry), holder_since: at(entry), exit: at(exit) }
+        LastSession { holder: holder("cam-1", 5), holder_since: at(entry), exit: at(exit) }
     }
 
     #[test]

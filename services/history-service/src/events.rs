@@ -22,7 +22,7 @@ const MAX_ID_CHARS: usize = 50; // the width of the database columns
 const MAX_TIME_CHARS: usize = 40;
 const MAX_AHEAD: Duration = Duration::minutes(5); // a later time would outrank every real event of its slot
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Event {
     Occupied { slot_id: String, holder: Holder, at: OffsetDateTime },
     Freed { slot_id: String, holder: Holder, at: OffsetDateTime },

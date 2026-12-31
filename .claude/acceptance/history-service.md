@@ -36,4 +36,4 @@ Turns events into durable parking history in Postgres and serves it read-only on
 | AC29 | far more open sessions than a lot has slots (forged) | a verification or a snapshot | it is recorded without running out of time, and one car raises at most 10 alerts | integration |
 | AC30 | another session holds a lock on the tables | the service prepares the database | it gives up after 10 seconds, logs a code, and a later try succeeds | integration |
 | AC31 | a plate older than `PLATE_WINDOW_SEC` | the next snapshot | the plate is deleted from `track_plates`, unless an open session of that vehicle shows it; then the first snapshot after it closes | integration |
-| AC32 | database calls that never get an answer | they are given up | their connections are closed, so later calls still get one | integration |
+| AC32 | database calls that never get an answer | they are given up | their connections are closed, so later calls still get one, and within 5 seconds nothing waits in Postgres either | integration |

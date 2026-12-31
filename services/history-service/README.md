@@ -69,7 +69,7 @@ curl 'http://localhost:3003/sessions?slot_id=A1&limit=10'
   there too, if the service is restarted five times while the database is down: look there if history is missing something.
 - **Logs** are JSON lines and never contain plates: errors carry a code, not the database's message, which can quote values.
 - **A database call without an answer** is given up after 15 seconds and its connection closed, so frozen connections cannot use
-  up the pool.
+  up the pool. Postgres (14 or later) then ends the query within 5 seconds.
 - If its consumer ever ends by mistake the process stops, so Docker starts it again instead of leaving it up but deaf.
 
 ## Database
@@ -92,6 +92,9 @@ To change the tables, add a new numbered file in `migrations/`; never edit one t
 - A lost `occupied` cannot be rebuilt: a snapshot has no track id. That stay is missing from the history.
 - If one car replaces another without a `free` between them (the camera only sees a new track id), both are one session, and
   the first plate stays unless the second car is read after it took the slot.
+- If the slot service loses its saved state, a car that no camera reports again before the first snapshot counts as gone, and
+  the rest of its stay is a second session or missing. The same can happen to a car whose frames arrive over a minute late.
+- A handover to another camera can bring an earlier car's plate, if that camera reused the track id within 10 minutes.
 - A plate counts from the time the verification service announced it. After an outage there, an old reading can look new and
   reach another car with the same track id.
 - One instance only. A second copy would take messages out of order.

@@ -105,6 +105,8 @@ pub struct Store {
 impl Store {
     /// Does not connect yet, so the service can start before its database does.
     pub fn new(options: PgConnectOptions, plate_window: Duration) -> Self {
+        // An abandoned query would otherwise go on waiting inside Postgres, on a connection that all services share.
+        let options = options.options([("client_connection_check_interval", "5s")]);
         let pool = PgPoolOptions::new().max_connections(5).acquire_timeout(std::time::Duration::from_secs(5)).connect_lazy_with(options);
         Self { pool, plate_window }
     }
@@ -407,7 +409,7 @@ async fn all_open(tx: &mut PgConnection) -> sqlx::Result<Vec<OpenSession>> {
 
 async fn last_session(tx: &mut PgConnection, slot_id: &str) -> sqlx::Result<Option<LastSession>> {
     let row = sqlx::query(
-        "SELECT camera_id, track_id, entry_time, holder_since, exit_time FROM parking_sessions
+        "SELECT camera_id, track_id, holder_since, exit_time FROM parking_sessions
          WHERE slot_id = $1 AND exit_time IS NOT NULL ORDER BY exit_time DESC, id DESC LIMIT 1",
     )
     .bind(slot_id)
@@ -416,7 +418,6 @@ async fn last_session(tx: &mut PgConnection, slot_id: &str) -> sqlx::Result<Opti
     row.map(|row| {
         Ok(LastSession {
             holder: Holder { camera_id: row.try_get("camera_id")?, track_id: row.try_get("track_id")? },
-            entry: row.try_get("entry_time")?,
             holder_since: row.try_get("holder_since")?,
             exit: row.try_get("exit_time")?,
         })
