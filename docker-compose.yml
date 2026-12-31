@@ -89,7 +89,7 @@ services:
       FRAME_SKIP: ${FRAME_SKIP:-3}
       PYTHONUNBUFFERED: "1"
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"  # live video, and no login
     volumes:
       - ./models:/app/models:ro
       - ./shared:/app/shared:ro
@@ -112,7 +112,7 @@ services:
       FRAME_SKIP: ${FRAME_SKIP:-3}
       PYTHONUNBUFFERED: "1"
     ports:
-      - "8006:8001"
+      - "127.0.0.1:8006:8001"  # live video, and no login
     volumes:
       - ./models:/app/models:ro
       - ./shared:/app/shared:ro
@@ -159,7 +159,7 @@ services:
       RABBITMQ_PUBLISH_KEY: plate.detected.v1
       PYTHONUNBUFFERED: "1"
     ports:
-      - "8003:8003"
+      - "127.0.0.1:8003:8003"  # answers with plates, and has no login
     volumes:
       - ./shared:/app/shared:ro
       - ./models:/app/models:ro
@@ -180,7 +180,7 @@ services:
       MATCH_TOLERANCE_PX: ${MATCH_TOLERANCE_PX:-30}
       PYTHONUNBUFFERED: "1"
     ports:
-      - "8004:8004"
+      - "127.0.0.1:8004:8004"
     volumes:
       - ./shared:/app/shared:ro
 
@@ -221,7 +221,7 @@ services:
       RESULT_TTL_SEC: ${RESULT_TTL_SEC:-60}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,[::1],verification-service}
     ports:
-      - "127.0.0.1:${VERIFICATION_PORT:-3001}:3001"  # no login here: the gateway will add it, so keep the registry off the network
+      - "127.0.0.1:${VERIFICATION_PORT:-3001}:3001"  # no login here: others come through the gateway
     volumes:
       - ./shared:/app/shared:ro
     depends_on:
@@ -243,7 +243,7 @@ services:
       VEHICLE_TTL_SEC: ${VEHICLE_TTL_SEC:-3600}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS_AGGREGATOR:-localhost,127.0.0.1,[::1],aggregator-service}
     ports:
-      - "127.0.0.1:${AGGREGATOR_PORT:-3002}:3002"  # no login here yet: the gateway will add it
+      - "127.0.0.1:${AGGREGATOR_PORT:-3002}:3002"  # no login here: others come through the gateway
     volumes:
       - ./shared:/app/shared:ro
     depends_on:
@@ -261,7 +261,7 @@ services:
       PLATE_WINDOW_SEC: ${PLATE_WINDOW_SEC:-600}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS_HISTORY:-localhost,127.0.0.1,[::1],history-service}
     ports:
-      - "127.0.0.1:${HISTORY_PORT:-3003}:3003"  # no login here, and it answers with plates: the gateway will add the login
+      - "127.0.0.1:${HISTORY_PORT:-3003}:3003"  # no login here, and it answers with plates: others come through the gateway
     volumes:
       - ./shared:/app/shared:ro
     depends_on:
