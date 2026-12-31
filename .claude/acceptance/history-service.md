@@ -21,7 +21,7 @@ Turns events into durable parking history in Postgres and serves it read-only on
 | AC14 | a session never verified | it is listed | plate and registered are null, not "unregistered" | integration |
 | AC15 | an unregistered vehicle in a slot | any number of verifications | exactly one `unregistered_parking` alert per session, naming session and slot, not the plate | integration |
 | AC16 | - | a crash, once or repeated | one alert with severity, camera and details (track ids, location, reason) | integration |
-| AC17 | - | a message that is not JSON, fails its schema (also a bad uuid or time), is over 64 KiB (256 KiB for a snapshot), has an id over 50 characters, a track id over 2147483647 or a time over 5 minutes ahead | it is acknowledged and dropped with one log line, and the next one is processed | integration |
+| AC17 | - | a message that is not JSON, fails its schema (also a bad uuid or time), is over 64 KiB (256 KiB for a snapshot), has an id over 50 characters, a track id over 2147483647 or a time before 1970 or over 5 minutes ahead | it is acknowledged and dropped with one log line, and the next one is processed | integration |
 | AC18 | the database is unavailable | events arrive | none is lost or reordered: each is retried until it commits. Data the database refuses for good is dropped with one log line | integration |
 | AC19 | any event, request or error | it is logged | no plate appears | integration |
 | AC20 | the broker or the database is missing | `GET /healthz`, `GET /readyz` | 200; 503 until both are there | integration |
@@ -32,3 +32,7 @@ Turns events into durable parking history in Postgres and serves it read-only on
 | AC25 | alerts | `GET /alerts?type=&from=&to=&limit=&before_id=` | rules as AC22; type is `crash` or `unregistered_parking` | integration |
 | AC26 | an internal error; the compose file | any request | a generic message; the port is published on 127.0.0.1 only | integration |
 | AC27 | a database made by the old `init.sql` | the service starts, twice | the open-session index is per `slot_id`; of duplicate open rows the newest stays open and the others are closed | integration |
+| AC28 | a message whose AMQP properties the client library cannot read | it is delivered | after a few returns it is moved to `<queue>.dead`, and the messages behind it are processed | integration |
+| AC29 | far more open sessions than a lot has slots (forged) | a verification or a snapshot | it is recorded without running out of time, and one car raises at most 10 alerts | integration |
+| AC30 | another session holds a lock on the tables | the service prepares the database | it gives up after 10 seconds, logs a code, and a later try succeeds | integration |
+| AC31 | a plate older than `PLATE_WINDOW_SEC` | the next snapshot | the plate is deleted from `track_plates` | integration |

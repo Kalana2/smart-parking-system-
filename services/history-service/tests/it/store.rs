@@ -246,7 +246,9 @@ async fn init_sql_and_the_migration_make_the_same_tables() {
     with_db(|migrated| async move {
         migrated.store.migrate().await.unwrap();
         let wanted: String = sqlx::query_scalar(shape).fetch_one(&migrated.pool).await.unwrap();
+        let new = wanted.clone();
         with_db(|db| async move {
+            let wanted = new;
             sqlx::raw_sql(include_str!("../../../../infra/docker/postgres/init.sql")).execute(&db.pool).await.unwrap();
             let made: String = sqlx::query_scalar(shape).fetch_one(&db.pool).await.unwrap();
             assert_eq!(made, wanted);
@@ -254,6 +256,40 @@ async fn init_sql_and_the_migration_make_the_same_tables() {
             assert_eq!(sqlx::query_scalar::<_, String>(shape).fetch_one(&db.pool).await.unwrap(), wanted);
         })
         .await;
+        with_db(|old| async move {
+            sqlx::raw_sql(OLD_TABLES).execute(&old.pool).await.unwrap();
+            old.store.migrate().await.unwrap();
+            assert_eq!(sqlx::query_scalar::<_, String>(shape).fetch_one(&old.pool).await.unwrap(), wanted, "upgraded");
+        })
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ac30_a_migration_that_cannot_get_its_lock_gives_up_and_can_be_tried_again() {
+    with_db(|db| async move {
+        sqlx::raw_sql(OLD_TABLES).execute(&db.pool).await.unwrap();
+        let mut reader = db.pool.begin().await.unwrap();
+        sqlx::query("SELECT count(*) FROM parking_sessions").execute(&mut *reader).await.unwrap();
+        let blocked = tokio::time::timeout(std::time::Duration::from_secs(20), db.store.migrate()).await;
+        assert_eq!(blocked.expect("it waits for ever"), Err("the database is unavailable (55P03)".to_string()));
+        reader.rollback().await.unwrap();
+        // From another connection, as after a restart: the failed attempt must not have kept sqlx's own lock.
+        let other = Store::new(db.options.clone(), Duration::minutes(10));
+        tokio::time::timeout(std::time::Duration::from_secs(5), other.migrate()).await.expect("still locked").unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ac31_a_snapshot_also_deletes_plates_that_are_too_old_to_use() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        record(&db.store, &[verified(0, "cam-1", 5, "OLD1", true), verified(1, "cam-1", 6, "NEW1", true)]).await;
+        record(&db.store, &[event("slot.snapshot.v1", 601, json!({ "slots": [] }))]).await;
+        let kept: Vec<String> = sqlx::query_scalar("SELECT plate_number FROM track_plates").fetch_all(&db.pool).await.unwrap();
+        assert_eq!(kept, ["NEW1"]);
     })
     .await;
 }

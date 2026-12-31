@@ -44,7 +44,7 @@ pub enum Refused {
     Schema,
     #[error("an id is too long or has a character the database cannot store")]
     Id,
-    #[error("a time is unreadable or too far ahead")]
+    #[error("a time is unreadable, before 1970 or too far ahead")]
     Time,
     #[error("a number is out of range")]
     Number,
@@ -181,7 +181,8 @@ fn read_time(text: &str, now: OffsetDateTime) -> Result<OffsetDateTime, Refused>
         return Err(Refused::Time);
     }
     let at = OffsetDateTime::parse(text, &Rfc3339).map_err(|_| Refused::Time)?;
-    if at > now + MAX_AHEAD {
+    // Snapshots say 1970 for "never changed"; anything before it is no real event, and a year below 0 cannot be written again.
+    if at > now + MAX_AHEAD || at < OffsetDateTime::UNIX_EPOCH {
         return Err(Refused::Time);
     }
     // Postgres keeps microseconds. Without this, an event would not equal its own stored copy.

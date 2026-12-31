@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use serde_json::json;
-use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
+use time::{Duration, OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 use tokio::sync::watch;
 
 use crate::store::{Page, Store, StoreError};
@@ -28,7 +28,7 @@ pub struct App {
 }
 
 type Shared = State<Arc<App>>;
-type Params = Result<Query<HashMap<String, String>>, QueryRejection>;
+type Params = Result<Query<Vec<(String, String)>>, QueryRejection>;
 
 pub fn router(app: App) -> Router {
     let app = Arc::new(app);
@@ -143,17 +143,25 @@ async fn alerts(State(app): Shared, params: Params) -> Result<Response, ApiError
 
 // A misspelt filter that was quietly ignored would answer with everything.
 fn checked(params: Params, known: &[&str]) -> Result<HashMap<String, String>, ApiError> {
-    let Query(params) = params.map_err(|_| ApiError::BadRequest("unreadable query"))?;
-    if params.keys().any(|key| !known.contains(&key.as_str())) {
-        return Err(ApiError::BadRequest("unknown query parameter"));
+    let Query(pairs) = params.map_err(|_| ApiError::BadRequest("unreadable query"))?;
+    let mut params = HashMap::new();
+    for (key, value) in pairs {
+        if !known.contains(&key.as_str()) {
+            return Err(ApiError::BadRequest("unknown query parameter"));
+        }
+        if params.insert(key, value).is_some() {
+            return Err(ApiError::BadRequest("a query parameter is given twice"));
+        }
     }
     Ok(params)
 }
 
 fn page(params: &HashMap<String, String>) -> Result<Page, ApiError> {
     let time = |name: &str| {
-        let parse = |text: &String| OffsetDateTime::parse(text, &Rfc3339);
-        params.get(name).map(parse).transpose().map_err(|_| ApiError::BadRequest("from and to must look like 2027-01-31T08:00:00Z"))
+        // In UTC, a time at the very end of year 9999 or start of year 0 can fall outside what can be stored.
+        let parse = |text: &String| OffsetDateTime::parse(text, &Rfc3339).ok()?.checked_to_offset(UtcOffset::UTC).filter(|t| t.year() >= 0);
+        let wrong = || ApiError::BadRequest("from and to must look like 2027-01-31T08:00:00Z");
+        params.get(name).map(|text| parse(text).ok_or_else(wrong)).transpose()
     };
     let (from, to) = (time("from")?, time("to")?);
     // With one end given, the other is 31 days away; with none, only `limit` bounds the answer.

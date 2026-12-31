@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use lapin::{
     Connection, ConnectionProperties, ExchangeKind,
     options::{BasicAckOptions, BasicConsumeOptions, BasicQosOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions},
-    types::FieldTable,
+    types::{AMQPValue, FieldTable},
     uri::{AMQPAuthority, AMQPQueryString, AMQPScheme, AMQPUri, AMQPUserInfo},
 };
 use time::OffsetDateTime;
@@ -22,6 +22,8 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STABLE: Duration = Duration::from_secs(30);
+const MAX_RETURNS: i32 = 4; // with the waits above, a message that breaks the connection holds the queue up for about 30 s
+const MAX_DEAD: i32 = 1000;
 
 /// Keeps a connection to the broker until `stop`, waiting 1, 2, 4 ... 30 seconds between attempts.
 pub async fn run(rabbit: Rabbit, parser: Parser, store: Store, connected: watch::Sender<bool>, mut stop: watch::Receiver<bool>) {
@@ -101,7 +103,18 @@ async fn subscribe(rabbit: &Rabbit) -> Result<(Connection, lapin::Consumer), lap
     let durable = ExchangeDeclareOptions { durable: true, ..Default::default() };
     channel.exchange_declare(exchange.into(), ExchangeKind::Topic, durable, FieldTable::default()).await?;
     let durable = QueueDeclareOptions { durable: true, ..Default::default() };
-    channel.queue_declare(queue.into(), durable, FieldTable::default()).await?;
+    // Some messages break the client library itself, before `process` can drop them, and with them the connection. The broker
+    // counts such returns and sets the message aside; otherwise it would come back first, for ever, and block the queue.
+    let dead = format!("{queue}.dead");
+    let mut limits = FieldTable::default();
+    limits.insert("x-max-length".into(), AMQPValue::LongInt(MAX_DEAD));
+    channel.queue_declare(dead.as_str().into(), durable, limits).await?;
+    let mut limits = FieldTable::default();
+    limits.insert("x-queue-type".into(), AMQPValue::LongString("quorum".into()));
+    limits.insert("x-delivery-limit".into(), AMQPValue::LongInt(MAX_RETURNS));
+    limits.insert("x-dead-letter-exchange".into(), AMQPValue::LongString("".into()));
+    limits.insert("x-dead-letter-routing-key".into(), AMQPValue::LongString(dead.as_str().into()));
+    channel.queue_declare(queue.into(), durable, limits).await?;
     for key in KEYS {
         channel.queue_bind(queue.into(), exchange.into(), key.into(), QueueBindOptions::default(), FieldTable::default()).await?;
     }
@@ -124,6 +137,8 @@ async fn process(
     let event = match parser.parse(key, body, OffsetDateTime::now_utc()) {
         Ok(event) => event,
         Err(reason) => {
+            // The key is the sender's text too, so only a known one is written down.
+            let key = KEYS.iter().find(|known| **known == key).unwrap_or(&"unknown");
             tracing::warn!(%reason, key, bytes = body.len(), "dropped a message");
             return true;
         }

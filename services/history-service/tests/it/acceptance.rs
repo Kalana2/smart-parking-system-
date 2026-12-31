@@ -13,11 +13,11 @@ use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
-struct Rig {
-    db: Db,
-    broker: Broker,
+pub struct Rig {
+    pub db: Db,
+    pub broker: Broker,
     settings: Vec<(&'static str, String)>,
-    service: Service,
+    pub service: Service,
     synced: u32,
 }
 
@@ -45,7 +45,7 @@ async fn settings_and_broker(db: &Db, amqp: &str) -> (Vec<(&'static str, String)
 }
 
 /// Runs a test on a new database (prepared by `sql`) with the program started on it and ready.
-async fn with_rig<F: Future<Output = ()>>(extra: &[(&'static str, &str)], sql: &'static str, test: impl FnOnce(Rig) -> F) {
+pub async fn with_rig<F: Future<Output = ()>>(extra: &[(&'static str, &str)], sql: &'static str, test: impl FnOnce(Rig) -> F) {
     let Ok(amqp) = std::env::var("TEST_AMQP_URL") else {
         eprintln!("SKIPPED: set TEST_AMQP_URL to run against a real RabbitMQ");
         return;
@@ -64,20 +64,24 @@ async fn with_rig<F: Future<Output = ()>>(extra: &[(&'static str, &str)], sql: &
 }
 
 impl Rig {
-    async fn send(&self, key: &str, body: impl AsRef<[u8]>) {
+    pub async fn send(&self, key: &str, body: impl AsRef<[u8]>) {
         self.broker.send(key, body.as_ref()).await;
     }
 
-    async fn slot(&self, body: String) {
+    pub async fn slot(&self, body: String) {
         self.send("slot.updated.v1", body).await;
     }
 
-    async fn plate(&self, body: String) {
+    pub async fn plate(&self, body: String) {
         self.send("vehicle.verified.v1", body).await;
     }
 
     /// The queue is read in order, so once this marker is stored everything sent before it has been dealt with.
-    async fn sync(&mut self) {
+    pub async fn sync(&mut self) {
+        self.sync_within(Duration::from_secs(20)).await;
+    }
+
+    pub async fn sync_within(&mut self, limit: Duration) {
         self.synced += 1;
         let marker = format!("sync-{}", self.synced);
         let mut fields = crash_fields();
@@ -93,7 +97,7 @@ impl Rig {
             if found == 1 {
                 return;
             }
-            assert!(started.elapsed() < Duration::from_secs(20), "the marker {marker} never arrived");
+            assert!(started.elapsed() < limit, "the marker {marker} never arrived");
             tokio::time::sleep(Duration::from_millis(30)).await;
         }
     }
@@ -105,14 +109,14 @@ impl Rig {
     }
 
     /// Every session, oldest first.
-    fn sessions(&self) -> Vec<Value> {
+    pub fn sessions(&self) -> Vec<Value> {
         let mut rows = self.list("/sessions?limit=100", "sessions");
         rows.sort_by_key(|s| s["id"].as_i64());
         rows
     }
 
     /// Alerts, oldest first, without the markers of `sync`.
-    fn alerts(&self) -> Vec<Value> {
+    pub fn alerts(&self) -> Vec<Value> {
         let mut rows = self.list("/alerts?limit=100", "alerts");
         rows.retain(|a| !a["camera_id"].as_str().is_some_and(|c| c.starts_with("sync-")));
         rows.sort_by_key(|a| a["id"].as_i64());
@@ -129,32 +133,32 @@ impl Rig {
         self.session(slot)["plate_number"].clone()
     }
 
-    async fn finish(self) -> String {
+    pub async fn finish(self) -> String {
         let log = self.service.stop();
         self.broker.remove().await;
         log
     }
 }
 
-fn occ(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
+pub fn occ(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
     let fields = json!({ "camera_id": camera, "slot_id": slot, "status": "occupied", "track_id": track, "iou_score": 1 });
     body(seconds, fields)
 }
 
-fn fre(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
+pub fn fre(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
     body(seconds, json!({ "camera_id": camera, "slot_id": slot, "status": "free", "track_id": track, "iou_score": 0 }))
 }
 
-fn ver(seconds: i64, camera: &str, track: i32, plate: &str, registered: bool) -> String {
+pub fn ver(seconds: i64, camera: &str, track: i32, plate: &str, registered: bool) -> String {
     body(seconds, verified_fields(camera, track, plate, registered))
 }
 
 /// (slot, camera, track, entry, exit) of each session, as the API writes them.
-fn stays(sessions: &[Value]) -> Vec<Value> {
+pub fn stays(sessions: &[Value]) -> Vec<Value> {
     sessions.iter().map(|s| json!([s["slot_id"], s["camera_id"], s["track_id"], s["entry_time"], s["exit_time"]])).collect()
 }
 
-fn stay(slot: &str, camera: &str, track: i64, entry: i64, exit: Option<i64>) -> Value {
+pub fn stay(slot: &str, camera: &str, track: i64, entry: i64, exit: Option<i64>) -> Value {
     json!([slot, camera, track, text(entry), exit.map(text)])
 }
 
@@ -214,7 +218,7 @@ async fn ac1_to_ac7_and_ac14_the_life_of_a_session() {
     .await;
 }
 
-fn listed(slot: &str, status: &str, updated: i64) -> Value {
+pub fn listed(slot: &str, status: &str, updated: i64) -> Value {
     let camera = if status == "occupied" { json!("cam-other") } else { Value::Null };
     json!({ "slot_id": slot, "status": status, "camera_id": camera, "updated": text(updated) })
 }

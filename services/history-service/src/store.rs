@@ -102,8 +102,15 @@ impl Store {
     }
 
     pub async fn migrate(&self) -> Result<(), String> {
-        sqlx::migrate!().run(&self.pool).await.map_err(|e| match e {
-            sqlx::migrate::MigrateError::Execute(e) => StoreError::from(e).to_string(),
+        use sqlx::migrate::MigrateError::{Execute, ExecuteMigration};
+        let safe = |e: sqlx::Error| StoreError::from(e).to_string();
+        let mut connection = self.pool.acquire().await.map_err(safe)?;
+        // sqlx takes a lock of its own and keeps it when a migration fails. Closing the connection gives it back.
+        connection.close_on_drop();
+        // Someone's open transaction must not hold this up in silence: give up, so the caller logs it and tries again.
+        sqlx::query("SET lock_timeout = '10s'").execute(&mut *connection).await.map_err(safe)?;
+        sqlx::migrate!().run(&mut *connection).await.map_err(|e| match e {
+            Execute(e) | ExecuteMigration(e, _) => safe(e),
             other => other.to_string(),
         })
     }
@@ -126,11 +133,23 @@ impl Store {
                 }
                 Event::Snapshot { slots, at } => {
                     let listed: HashMap<_, _> = slots.iter().map(|s| (s.slot_id.as_str(), s)).collect();
+                    let (mut ids, mut ends) = (vec![], vec![]);
                     for open in all_open(&mut tx).await? {
                         if let Some(end) = snapshot_ends(&open, listed.get(open.slot_id.as_str()).copied(), *at) {
-                            close(&mut tx, open.id, end).await?;
+                            ids.push(open.id);
+                            ends.push(end);
                         }
                     }
+                    // In one statement: one per session could outlast CALL_TIMEOUT and then be retried for ever.
+                    sqlx::query(
+                        "UPDATE parking_sessions AS s SET exit_time = ended.at
+                         FROM UNNEST($1::int[], $2::timestamptz[]) AS ended (id, at) WHERE s.id = ended.id AND s.exit_time IS NULL",
+                    )
+                    .bind(ids)
+                    .bind(ends)
+                    .execute(&mut *tx)
+                    .await?;
+                    self.forget_old_plates(&mut tx, *at).await?;
                 }
                 Event::Verified { holder, plate, registered, at } => self.verified(&mut tx, holder, plate, *registered, *at).await?,
                 Event::Crash { event_id, camera_id, severity, details, at } => {
@@ -185,6 +204,12 @@ impl Store {
         Ok(())
     }
 
+    /// A plate outside the window can never be used again, and it is personal data: do not keep it.
+    async fn forget_old_plates(&self, tx: &mut PgConnection, at: OffsetDateTime) -> sqlx::Result<()> {
+        sqlx::query("DELETE FROM track_plates WHERE seen_at < $1").bind(at - self.plate_window).execute(tx).await?;
+        Ok(())
+    }
+
     async fn verified(
         &self,
         tx: &mut PgConnection,
@@ -193,8 +218,7 @@ impl Store {
         registered: bool,
         at: OffsetDateTime,
     ) -> sqlx::Result<()> {
-        // A plate outside the window can never be used again, and it is personal data: do not keep it.
-        sqlx::query("DELETE FROM track_plates WHERE seen_at < $1").bind(at - self.plate_window).execute(&mut *tx).await?;
+        self.forget_old_plates(tx, at).await?;
         let newest = sqlx::query(
             "INSERT INTO track_plates (camera_id, track_id, plate_number, is_registered, seen_at) VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (camera_id, track_id) DO UPDATE
@@ -214,7 +238,9 @@ impl Store {
             return Ok(());
         }
         let held = sqlx::query(
-            "SELECT id, slot_id, holder_since FROM parking_sessions WHERE camera_id = $1 AND track_id = $2 AND exit_time IS NULL",
+            // A car stands in one slot, or in a few that overlap. The limit is for forged events that put it in thousands.
+            "SELECT id, slot_id, holder_since FROM parking_sessions WHERE camera_id = $1 AND track_id = $2 AND exit_time IS NULL
+             ORDER BY holder_since DESC, id DESC LIMIT 10",
         )
         .bind(&holder.camera_id)
         .bind(holder.track_id)

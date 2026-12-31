@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::common::*;
-use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, options::*, uri::AMQPUri};
+use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, options::*, types::FieldTable, uri::AMQPUri};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -162,8 +162,16 @@ impl Broker {
         self.channel.basic_publish(self.exchange.as_str().into(), key.into(), options, body, BasicProperties::default()).await.unwrap();
     }
 
+    /// How many messages a queue holds.
+    pub async fn waiting(&self, queue: &str) -> u32 {
+        let options = QueueDeclareOptions { passive: true, ..Default::default() };
+        self.channel.queue_declare(queue.into(), options, FieldTable::default()).await.unwrap().message_count()
+    }
+
     pub async fn remove(&self) {
-        self.channel.queue_delete(self.queue.as_str().into(), QueueDeleteOptions::default()).await.unwrap();
+        for queue in [self.queue.clone(), format!("{}.dead", self.queue)] {
+            self.channel.queue_delete(queue.into(), QueueDeleteOptions::default()).await.unwrap();
+        }
         self.channel.exchange_delete(self.exchange.as_str().into(), ExchangeDeleteOptions::default()).await.unwrap();
     }
 }

@@ -33,7 +33,7 @@ then compose publishes the port on localhost only, and only the Host names in `A
   there is no more.
 - `from` (included) and `to` (not included) are UTC times such as `2027-01-31T08:00:00Z`, at most 31 days apart, and
   compare with `entry_time` or `created_at`. With only one given, the other is 31 days away.
-- A wrong or unknown parameter gets 400 with a reason, never a quietly unfiltered list.
+- A wrong, unknown or repeated parameter gets 400 with a reason, never a quietly unfiltered list.
 
 ```bash
 curl 'http://localhost:3003/sessions?slot_id=A1&limit=10'
@@ -50,11 +50,15 @@ curl 'http://localhost:3003/sessions?slot_id=A1&limit=10'
 - **Handover.** Slot ids are lot-wide, and a slot can move from one camera to another, or its car can get a new track id,
   without a `free`. That is one stay: the session keeps its entry time and takes the new camera and track.
 - **Plates.** A plate may be read before the car reaches its slot, so the latest reading per (`camera_id`, `track_id`) is
-  kept for `PLATE_WINDOW_SEC` (10 minutes) and then deleted. A reading counts for a session only within that window of the
+  kept for `PLATE_WINDOW_SEC` (10 minutes) and deleted by the first snapshot or reading after that. A reading counts for a session only within that window of the
   time its camera and track were announced, because track ids are given out again after a restart.
 - **Bad messages** are dropped with one log line: not JSON, not matching the schema, over 64 KB (256 KB for a snapshot), ids
-  over 50 characters, numbers too large for the database, or dated more than 5 minutes ahead (such an event would outrank
-  every real one).
+  over 50 characters, numbers too large for the database, or dated before 1970 or more than 5 minutes ahead (such an event
+  would outrank every real one). So is an event whose data the database refuses for good.
+- **Messages that break the connection.** Broken AMQP properties fail inside the client library, before this service can drop
+  the message. The queue is therefore a quorum queue with a delivery limit: a message that comes back a fifth time is moved to
+  `history-service.dead` (the newest 1000 are kept). Until then, about 30 seconds, the queue waits. A good message can end
+  there too, if the service is restarted five times while the database is down: look there if history is missing something.
 - **Logs** are JSON lines and never contain plates: errors carry a code, not the database's message, which can quote values.
 - If its consumer ever ends by mistake the process stops, so Docker starts it again instead of leaving it up but deaf.
 
@@ -69,6 +73,8 @@ that the two agree. The first migration also upgrades a database made by the old
 - `is_registered` becomes `NULL`, "unknown", for sessions without a plate, where it said "not registered";
 - a new column, `holder_since`: when the camera and track now holding the slot were announced.
 
+Preparing the tables gives up after waiting 10 seconds for a lock (someone's open transaction, say), logs it and tries again.
+
 To change the tables, add a new numbered file in `migrations/`; never edit one that has run. Update `init.sql` with it.
 
 ## Limits
@@ -78,6 +84,8 @@ To change the tables, add a new numbered file in `migrations/`; never edit one t
   the later plate wins.
 - One instance only. A second copy would take messages out of order.
 - History is kept forever. How long plates may be kept is still to be decided.
+- A client that connects and never finishes its request is not disconnected. Only localhost and the compose network can do
+  that; the gateway has to set the time limits for everyone else.
 - A forged event within the 5-minute allowance can still change history; only a broker login per service closes that.
 
 ## Settings
