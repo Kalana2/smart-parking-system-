@@ -44,19 +44,25 @@ their owners.
 - **Only listed paths exist.** A plate is reduced to its letters and digits before it goes into a path. The token, cookies and
   other headers of the client are not passed on, only the content type.
 - **Limits:** `LOGIN_PER_MIN` (10) per address, `REQUESTS_PER_MIN` (300) per account, bodies of 64 KB, 10 seconds to send the
-  headers, 15 for a whole request, 5 minutes per connection, 512 connections.
+  headers, 15 for a whole request, 5 minutes per connection, 512 connections and at most `CONNECTIONS_PER_ADDR` (64) of them
+  from one address. Two passwords are checked at a time.
 - **Logs** are JSON lines with method, route, status and account id; never a path, plate, email, password or token.
 
 ## Limits
 
 - **No HTTPS.** Passwords, tokens and plates cross this port unencrypted, so compose publishes it on localhost only. Put a
   proxy with a certificate in front before other machines may use it.
-- A removed account or a changed role counts only when its token expires, after at most `TOKEN_TTL_SEC` (1 hour). `/api/auth/me`
-  notices a removed account at once. A new signing key ends every login.
-- Behind Docker's port forwarding or a proxy all clients can have the same address, and then share the login limit. There is no
+- A removed account, a changed role or a new password counts only when the old token expires, after at most `TOKEN_TTL_SEC`
+  (1 hour). `/api/auth/me`
+  notices a removed account at once. After a stolen password, a new signing key ends every login at once.
+- Behind Docker's port forwarding or a proxy all clients can have the same address, and then share the
+  login and connection limits: such a proxy must limit its own clients. There is no
   lock per account, because that would let anyone lock an admin out.
 - The counters are in memory: they start over with the gateway, and two copies would each count on their own.
 - Not here yet: live updates (WebSocket), the slot service's map page, and rules for a dashboard on another address (CORS).
+
+- The services behind it can still be reached without a login from this computer itself (`127.0.0.1:3001` to `3003`), and share
+  one database account, so whoever holds that can also write accounts.
 
 ## Database
 
@@ -73,6 +79,7 @@ Read once at start; a bad value stops the gateway with a reason. In compose the 
 | `JWT_SECRET` | none: required, at least 32 characters |
 | `TOKEN_TTL_SEC` | 3600 (60 to 86400) |
 | `LOGIN_PER_MIN`, `REQUESTS_PER_MIN` | 10, 300 |
+| `CONNECTIONS_PER_ADDR` | 64 (1 to 512) |
 | `UPSTREAM_TIMEOUT_SEC` | 10 (1 to 12) |
 | `VERIFICATION_ADDR`, `AGGREGATOR_ADDR`, `HISTORY_ADDR` | the compose names and ports, as `host:port` |
 | `POSTGRES_HOST`, `_PORT`, `_DB`, `_USER`, `_PASSWORD` | as the other services |

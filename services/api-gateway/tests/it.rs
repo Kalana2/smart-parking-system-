@@ -400,6 +400,10 @@ async fn gw13_a_service_that_is_down_or_silent() {
 async fn gw14_gw15_limits() {
     with_rig("", |rig| async move {
         let gateway = rig.start(&[("LOGIN_PER_MIN", "3"), ("REQUESTS_PER_MIN", "4")]);
+        // What is no login does not count as one: a web page could send these and keep everyone on this address signed out.
+        for _ in 0..3 {
+            assert_eq!(gateway.ask("POST", "/api/auth/login", "", "").status, 415);
+        }
         let (admin, viewer) = (gateway.token("admin@example.org"), gateway.token("viewer@example.org"));
         assert_eq!(gateway.login("viewer@example.org", "wrong").status, 401);
         let refused = gateway.login("viewer@example.org", PASSWORD);
@@ -434,6 +438,58 @@ async fn gw16_slow_clients_are_let_go() {
         assert!(!String::from_utf8_lossy(&rest).contains(" 200 "));
         assert_eq!(read_answer(&mut body).unwrap().status, 408);
         assert!(started.elapsed() < Duration::from_secs(18), "{:?}", started.elapsed());
+    })
+    .await;
+}
+
+// GW16
+#[tokio::test(flavor = "multi_thread")]
+async fn gw16_one_address_cannot_take_every_connection() {
+    with_rig("", |rig| async move {
+        let gateway = rig.start(&[("CONNECTIONS_PER_ADDR", "5")]);
+        let held: Vec<TcpStream> = (0..5).map(|_| gateway.connect()).collect();
+        wait_until("a sixth is closed", || {
+            let mut sixth = gateway.connect();
+            let _ = write!(sixth, "GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            read_answer(&mut sixth).is_none()
+        });
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+        let other = socket.connect(([127, 0, 0, 1], gateway.port).into()).await.unwrap().into_std().unwrap();
+        other.set_nonblocking(false).unwrap();
+        let mut other = other;
+        write!(other, "GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").unwrap();
+        assert_eq!(read_answer(&mut other).unwrap().status, 200);
+        drop(held);
+        wait_until("their places are free again", || {
+            let mut next = gateway.connect();
+            let _ = write!(next, "GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            read_answer(&mut next).is_some_and(|a| a.status == 200)
+        });
+    })
+    .await;
+}
+
+// GW16: a login that is abandoned keeps its place until its hash is done.
+#[tokio::test(flavor = "multi_thread")]
+async fn gw16_leaving_early_does_not_buy_more_hashes_at_once() {
+    with_rig("", |rig| async move {
+        let gateway = rig.start(&[("LOGIN_PER_MIN", "100")]);
+        let body = json!({ "email": "admin@example.org", "password": "wrong password 123" }).to_string();
+        for _ in 0..12 {
+            let mut stream = gateway.connect();
+            let length = body.len();
+            write!(
+                stream,
+                "POST /api/auth/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {length}\r\n\r\n{body}"
+            )
+            .unwrap();
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert_eq!(gateway.login("admin@example.org", PASSWORD).status, 200);
+        let status = std::fs::read_to_string(format!("/proc/{}/status", gateway.process.id())).unwrap();
+        let peak = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB").parse::<u32>().unwrap();
+        assert!(peak < 100_000, "{peak} kB: more than two hashes of 19 MB ran at once");
     })
     .await;
 }

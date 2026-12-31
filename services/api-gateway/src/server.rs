@@ -1,6 +1,11 @@
 //! Accepts connections, with the time limits that axum::serve does not have: this is the one port strangers can reach.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use axum::{Extension, Router};
 use hyper::server::conn::http1;
@@ -24,8 +29,38 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_AGE: Duration = Duration::from_secs(300);
 const LAST_ANSWER: Duration = Duration::from_secs(20);
 
+/// The open connections of each address, so that one cannot take all places.
+#[derive(Clone, Default)]
+struct Guests(Arc<Mutex<HashMap<IpAddr, usize>>>);
+
+struct Guest(Guests, IpAddr);
+
+impl Guests {
+    fn enter(&self, address: IpAddr, max: usize) -> Option<Guest> {
+        let mut open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = open.entry(address).or_insert(0);
+        (*count < max).then(|| {
+            *count += 1;
+            Guest(self.clone(), address)
+        })
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let mut open = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = open.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                open.remove(&self.1);
+            }
+        }
+    }
+}
+
 /// Serves until `stop`, then lets running requests finish.
-pub async fn serve(listener: TcpListener, app: Router, mut stop: watch::Receiver<bool>) {
+pub async fn serve(listener: TcpListener, app: Router, per_address: usize, mut stop: watch::Receiver<bool>) {
+    let guests = Guests::default();
     let places = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut open = JoinSet::new();
     loop {
@@ -37,9 +72,10 @@ pub async fn serve(listener: TcpListener, app: Router, mut stop: watch::Receiver
         while open.try_join_next().is_some() {}
         match accepted {
             Ok((stream, peer)) => {
+                let Some(guest) = guests.enter(peer.ip(), per_address) else { continue }; // dropping the stream closes it
                 let (app, stop) = (app.clone().layer(Extension(Peer(peer.ip()))), stop.clone());
                 open.spawn(async move {
-                    let _place = place;
+                    let _held = (place, guest);
                     connection(stream, app, stop).await;
                 });
             }

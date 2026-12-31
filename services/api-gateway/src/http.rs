@@ -46,7 +46,7 @@ pub struct App {
     token_ttl: Duration,
     logins: Limiter<IpAddr>,
     requests: Limiter<String>,
-    hashing: Semaphore,
+    hashing: Arc<Semaphore>,
     proxy: Proxy,
     verification: Authority,
     aggregator: Authority,
@@ -61,7 +61,7 @@ impl App {
             token_ttl: config.token_ttl,
             logins: Limiter::new(config.login_per_min),
             requests: Limiter::new(config.requests_per_min),
-            hashing: Semaphore::new(HASHES_AT_ONCE),
+            hashing: Arc::new(Semaphore::new(HASHES_AT_ONCE)),
             proxy: Proxy::new(config.upstream_timeout),
             verification: config.verification,
             aggregator: config.aggregator,
@@ -188,14 +188,15 @@ struct Login {
 }
 
 async fn login(State(app): Shared, Extension(peer): Extension<Peer>, body: Result<Json<Login>, JsonRejection>) -> Response {
-    if let Err(wait) = app.logins.take(peer.0, Instant::now()) {
-        return too_many(wait);
-    }
     // The rejection's own text can quote the body, so only its status is passed on.
     let Json(login) = match body {
         Ok(body) => body,
         Err(rejection) => return problem(rejection.status(), "send JSON with email and password"),
     };
+    // Counted only now: any web page can make a browser send junk here, and that must not lock its address out.
+    if let Err(wait) = app.logins.take(peer.0, Instant::now()) {
+        return too_many(wait);
+    }
     let wrong = || problem(StatusCode::UNAUTHORIZED, "wrong email or password");
     if login.password.len() > MAX_PASSWORD * 4 {
         return wrong();
@@ -208,8 +209,12 @@ async fn login(State(app): Shared, Extension(peer): Extension<Peer>, body: Resul
         None => None,
     };
     let hash = user.as_ref().map(|u| u.password_hash.clone());
-    let Ok(_turn) = app.hashing.acquire().await else { return wrong() };
-    let right = tokio::task::spawn_blocking(move || password_matches(&login.password, hash.as_deref())).await.unwrap_or(false);
+    let Ok(turn) = app.hashing.clone().acquire_owned().await else { return wrong() };
+    let right = tokio::task::spawn_blocking(move || {
+        let _turn = turn; // kept here, because the hash goes on when the client leaves
+        password_matches(&login.password, hash.as_deref())
+    });
+    let right = right.await.unwrap_or(false);
     let Some((user, role)) = user.filter(|_| right).and_then(|u| u.role().map(|role| (u, role))) else {
         return wrong();
     };

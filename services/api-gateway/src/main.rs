@@ -47,9 +47,10 @@ async fn run() -> Result<(), Failure> {
     let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, config.port)).await?;
     tracing::info!(port = config.port, "gateway listening");
     let users = Users::new(config.database.clone());
+    let per_address = config.connections_per_addr;
     let app = router(App::new(config, users.clone()));
     let (stopping, stop) = watch::channel(false);
-    let serving = tokio::spawn(server::serve(listener, app, stop));
+    let serving = tokio::spawn(server::serve(listener, app, per_address, stop));
 
     let prepare = async {
         let mut wait = Duration::from_secs(1);

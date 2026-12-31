@@ -25,6 +25,7 @@ pub struct Config {
     pub token_ttl: Duration,
     pub login_per_min: u32,
     pub requests_per_min: u32,
+    pub connections_per_addr: usize,
     pub upstream_timeout: Duration,
     pub verification: Authority,
     pub aggregator: Authority,
@@ -43,6 +44,7 @@ impl Config {
             token_ttl: seconds("TOKEN_TTL_SEC", 3600, 60, 86400)?,
             login_per_min: whole(env, "LOGIN_PER_MIN", 10, 1, 1000)?,
             requests_per_min: whole(env, "REQUESTS_PER_MIN", 300, 1, 100_000)?,
+            connections_per_addr: whole(env, "CONNECTIONS_PER_ADDR", 64, 1, 512)?,
             upstream_timeout: seconds("UPSTREAM_TIMEOUT_SEC", 10, 1, 12)?, // under the limit on a whole request
             verification: address(env, "VERIFICATION_ADDR", "verification-service:3001")?,
             aggregator: address(env, "AGGREGATOR_ADDR", "aggregator-service:3002")?,

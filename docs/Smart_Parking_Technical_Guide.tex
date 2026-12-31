@@ -313,10 +313,10 @@ verification (\code{/api/vehicles}), the aggregator (\code{/api/parking}) or his
   \item \textbf{Only listed routes exist.} A plate is reduced to letters and digits before it goes into a path, and the token
         and other headers of the client are not passed on.
   \item \textbf{Limits.} 10 logins a minute per address, 300 requests a minute per account, 64\,KB per body, 10 seconds to send
-        headers, 15 for a whole request, 512 connections.
+        headers, 15 for a whole request, 512 connections, 64 from one address.
 \end{itemize}
 \why{the services behind it have no login and answer with plates. One place to check is easier to get right than three.}
-\textbf{Limits:} a removed account or changed role counts only when its token expires. No HTTPS of its own, so its port stays on
+\textbf{Limits:} a removed account, changed role or new password counts only when the old token expires. No HTTPS of its own, so its port stays on
 \code{127.0.0.1} until something in front of it adds that. Counters are in memory: one instance only.
 
 \subsection{Planned: dashboard}

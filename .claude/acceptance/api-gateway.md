@@ -18,9 +18,9 @@ The one door to the platform on port 5000: login, roles, limits, and forwarding 
 | GW11 | any other path or method | a request with a token | 404 or 405; nothing else of a service can be reached | integration |
 | GW12 | a forwarded request | it reaches the service | without the token and without other headers of the client than the content type | integration |
 | GW13 | a service that is down; one that does not answer | a request for it | 502 at once; 504 within `UPSTREAM_TIMEOUT_SEC` (10); no address in the answer | integration |
-| GW14 | one address | more than `LOGIN_PER_MIN` (10) logins in a minute | 429 with `Retry-After`, without computing a hash | integration |
+| GW14 | one address | more than `LOGIN_PER_MIN` (10) logins in a minute | 429 with `Retry-After`, without computing a hash; requests that hold no readable login do not count | integration |
 | GW15 | one account | more than `REQUESTS_PER_MIN` (300) requests in a minute | 429 with `Retry-After`; other accounts go on | integration |
-| GW16 | a client that sends its headers or its body too slowly | - | it is disconnected or refused within 15 seconds, and others are served meanwhile | integration |
+| GW16 | a client that sends its headers or its body too slowly | - | it is disconnected or refused within 15 seconds, and others are served meanwhile. One address gets at most `CONNECTIONS_PER_ADDR` (64) connections, and leaving early does not run more than two password hashes at once | integration |
 | GW17 | `JWT_SECRET` missing, under 32 characters or a well-known example | start | it stops with a reason that does not show the value | integration |
 | GW18 | - | `api-gateway create-user EMAIL ROLE`, password on standard input | the account exists with an argon2id hash; for an existing email the password and role are replaced; under 12 or over 128 characters, a bad email or role is refused | integration |
 | GW19 | any request, login or error | it is logged | no password, token, email, plate or path; only method, route, status and account id | integration |
