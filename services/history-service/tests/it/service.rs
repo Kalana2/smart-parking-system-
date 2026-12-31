@@ -15,9 +15,9 @@ use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, options:
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-struct Service {
+pub struct Service {
     process: Child,
-    port: u16,
+    pub port: u16,
 }
 
 impl Drop for Service {
@@ -28,7 +28,7 @@ impl Drop for Service {
 }
 
 impl Service {
-    fn start(settings: &[(&str, String)]) -> Self {
+    pub fn start(settings: &[(&str, String)]) -> Self {
         let port = free_port();
         let process = Command::new(env!("CARGO_BIN_EXE_history-service"))
             .env_clear()
@@ -50,11 +50,11 @@ impl Service {
         Self::start(&[nowhere("POSTGRES_HOST"), closed("POSTGRES_PORT"), nowhere("RABBITMQ_HOST"), closed("RABBITMQ_PORT")])
     }
 
-    fn get(&self, path: &str) -> (u16, Value) {
+    pub fn get(&self, path: &str) -> (u16, Value) {
         self.get_as(path, "localhost")
     }
 
-    fn get_as(&self, path: &str, host: &str) -> (u16, Value) {
+    pub fn get_as(&self, path: &str, host: &str) -> (u16, Value) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").unwrap();
         let mut answer = String::new();
@@ -64,7 +64,7 @@ impl Service {
     }
 
     /// Asks it to stop as Docker does, and returns everything it logged.
-    fn stop(mut self) -> String {
+    pub fn stop(mut self) -> String {
         Command::new("kill").arg(self.process.id().to_string()).status().unwrap();
         let mut log = String::new();
         self.process.stdout.take().unwrap().read_to_string(&mut log).unwrap();
@@ -86,7 +86,7 @@ fn free_port() -> u16 {
     }
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
         assert!(started.elapsed() < Duration::from_secs(15), "waited too long until {what}");
@@ -149,20 +149,20 @@ fn a_bad_setting_stops_it_at_start() {
     assert!(String::from_utf8(output.stdout).unwrap().contains("PORT must be a whole number from 1 to 65535"));
 }
 
-struct Broker {
-    _connection: Connection,
-    channel: Channel,
-    queue: String,
-    exchange: String,
+pub struct Broker {
+    pub _connection: Connection,
+    pub channel: Channel,
+    pub queue: String,
+    pub exchange: String,
 }
 
 impl Broker {
-    async fn send(&self, key: &str, body: &[u8]) {
+    pub async fn send(&self, key: &str, body: &[u8]) {
         let options = BasicPublishOptions::default();
         self.channel.basic_publish(self.exchange.as_str().into(), key.into(), options, body, BasicProperties::default()).await.unwrap();
     }
 
-    async fn remove(&self) {
+    pub async fn remove(&self) {
         self.channel.queue_delete(self.queue.as_str().into(), QueueDeleteOptions::default()).await.unwrap();
         self.channel.exchange_delete(self.exchange.as_str().into(), ExchangeDeleteOptions::default()).await.unwrap();
     }
@@ -249,6 +249,6 @@ async fn events_from_the_broker_become_history_over_http() {
     .await;
 }
 
-fn url_password(url: &str) -> String {
+pub fn url_password(url: &str) -> String {
     url.split_once("://").and_then(|(_, rest)| rest.split_once('@')).and_then(|(user, _)| user.split_once(':')).unwrap().1.into()
 }
