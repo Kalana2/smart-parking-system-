@@ -280,23 +280,26 @@ plate if one was read, and one \emph{alert} per crash or unregistered parked car
 31 days.
 \begin{itemize}
   \item \textbf{Entry and exit} come from \code{slot.updated}. When a slot moves to another camera, or its car gets a new track
-        id, no \code{free} is sent; the session stays open with its entry time and takes the new camera and track.
+        id, no \code{free} is sent; the session stays open with its entry time and plate, and takes the new camera and track.
+        A camera whose clock is a little behind can report a new car before the last one left; its stay then starts at
+        that exit.
   \item \textbf{A lost \code{free}} is repaired by the next \code{slot.snapshot}: a session is closed when the snapshot lists its
-        slot as free since a later time, or no longer lists the slot.
+        slot as free since a later time, or no longer lists the slot. A slot service that restarted no longer knows since
+        when a slot is free; then the session closes at the first snapshot more than a minute after its latest change.
   \item \textbf{Plates} come from \code{vehicle.verified}, before or after the car reaches its slot. A reading counts only within
         \code{PLATE_WINDOW_SEC} (10 minutes) of the vehicle being announced in the slot, because track ids are used again, and
-        is deleted after that. No plate read means registered is \emph{unknown}, not \emph{no}.
+        is deleted after that; if an open session shows that plate anyway, once the session has closed. No plate read means registered is \emph{unknown}, not \emph{no}.
   \item \textbf{Order is kept.} Messages are handled one at a time, each in one transaction, and acknowledged after the commit.
         While the database is down the same message is tried again in place, so a later event cannot overtake it.
   \item \textbf{A message that breaks the connection} (malformed below the level of JSON) cannot be dropped by the service. The
         broker counts its returns and moves it to \code{history-service.dead} after about 30 seconds, so it cannot block the
-        queue for good.
+        queue for good. It is kept there for 7 days.
   \item \textbf{Its tables are its own.} It creates and upgrades them at start with numbered migrations.
 \end{itemize}
 \why{the aggregator forgets: it knows only the present. Billing, disputes and statistics need what happened, stored safely
 and in the right order.}
 \textbf{Limits:} a lost \code{occupied} cannot be rebuilt, since a snapshot has no track id. Two cars that swap places in a slot
-without a \code{free} between them are one session. History is kept forever until a period is decided. One instance only.
+without a \code{free} between them are one session. A plate counts from the time it was announced, not read. History is kept forever until a period is decided. One instance only.
 
 \subsection{Planned: api-gateway, dashboard}
 The gateway (port 5000) will add JWT login and be the
