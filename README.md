@@ -398,8 +398,8 @@ docker-compose ps
 # View real-time logs
 docker-compose logs -f aggregator-service
 
-# Test API endpoint
-curl http://localhost:5000/api/parking/status
+# Test the API gateway (every other path needs a login, see services/api-gateway/README.md)
+curl http://localhost:5000/healthz
 
 # Seed test data
 make seed
@@ -689,26 +689,12 @@ curl http://localhost:5000/api/parking/status \
 
 # Response:
 {
-  "total_slots": 120,
-  "occupied_slots": 87,
-  "available_slots": 33,
-  "occupancy_rate": 0.725,
-  "last_updated": "2026-05-13T12:09:00Z"
+  "updated_at": "2026-05-13T12:09:00Z",
+  "slots": { "total": 120, "occupied": 87, "free": 33, "by_camera": { "cam-1": 50, "cam-2": 37 } },
+  "free_gaps": { "total": 2, "by_fit": { "motorcycle": 1, "car": 1, "van": 0 } },
+  "vehicles": { "registered": 80, "unregistered": 7 },
+  "crashes": { "recent": 0 }
 }
-```
-
-### WebSocket Live Updates
-
-```javascript
-// Connect to real-time parking updates
-const ws = new WebSocket("ws://localhost:5000/ws/parking");
-
-ws.onmessage = (event) => {
-  const update = JSON.parse(event.data);
-  console.log("Parking status updated:", update);
-};
-
-ws.onclose = () => console.log("Connection closed");
 ```
 
 ### Get Vehicle History
