@@ -86,11 +86,7 @@ services:
       - ./services/aggregator-service:/app
       - /app/node_modules  # keep the installed packages: the source mount would hide them
 
-  history-service:
-    environment:
-      NODE_ENV: development
-    volumes:
-      - ./services/history-service:/app
+  # history-service (Rust) has no entry: it is compiled into its image, so a change needs `docker compose up --build history-service`.
 
   api-gateway:
     environment:

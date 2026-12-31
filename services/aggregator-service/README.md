@@ -6,7 +6,7 @@ dashboard and the API gateway.
 | Event read | What it changes |
 |---|---|
 | `slot.updated.v1` | the status of one marked slot, keyed by `slot_id` (ids are lot-wide; `camera_id` is the camera holding it now) |
-| `slot.snapshot.v1` | every slot on the map, sent by the slot service at start and every minute: fills in slots that never changed while the aggregator listened, and removes slots taken off the map |
+| `slot.snapshot.v1` | every slot on the map, sent by the slot service every minute: fills in slots that never changed while the aggregator listened, and removes slots taken off the map |
 | `dynamic.slot.detected.v1` | a free or taken gap between parked cars, keyed by (`camera_id`, `slot_id`) |
 | `vehicle.verified.v1` | whether a vehicle, keyed by (`camera_id`, `track_id`), is registered. **The plate is not kept, not even in memory** |
 | `crash.detected.v1` | the list of recent crash alerts |

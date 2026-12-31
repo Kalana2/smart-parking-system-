@@ -129,13 +129,13 @@ Web Dashboard (React + WebSocket)
 | 4   | **Dynamic Slot Service** | 8004 | Identifies unmarked free spaces between vehicles, classifies by vehicle type      |
 | 5   | **Crash Detection**      | 8005 | Monitors velocity anomalies, bounding box overlaps, and erratic trajectories      |
 
-### Node.js Services (Business Logic & API)
+### Node.js and Rust Services (Business Logic & API)
 
 | #   | Service                  | Port | Description                                                                            |
 | --- | ------------------------ | ---- | -------------------------------------------------------------------------------------- |
 | 6   | **Verification Service** | 3001 | Validates detected plates against registered vehicle database (Express + pg)           |
 | 7   | **Parking Aggregator**   | 3002 | Central brain — combines all service data into one live parking state (Express, in memory) |
-| 8   | **History Service**      | 3003 | Event store for all parking sessions, entries, exits, and alerts (Express + Sequelize) |
+| 8   | **History Service**      | 3003 | Parking sessions, entries, exits and alerts over time, in PostgreSQL (**Rust**: axum, lapin, sqlx) |
 | 9   | **API Gateway**          | 5000 | Single entry point with JWT auth, rate limiting, and route proxying (NestJS)           |
 
 ### Frontend
@@ -253,15 +253,18 @@ smart-parking-system/
 │   │   ├── Dockerfile
 │   │   └── package.json
 │   │
-│   ├── history-service/                   # Node.js — Express, Sequelize
+│   ├── history-service/                   # Rust — axum, lapin, sqlx
 │   │   ├── src/
-│   │   │   ├── index.js
-│   │   │   ├── models/
-│   │   │   │   ├── ParkingSession.js
-│   │   │   │   └── Alert.js
-│   │   │   └── messaging/
+│   │   │   ├── main.rs
+│   │   │   ├── history.rs                 # The rules of a parking session
+│   │   │   ├── events.rs                  # Event checks
+│   │   │   ├── store.rs                   # Postgres
+│   │   │   ├── consumer.rs
+│   │   │   └── http.rs
+│   │   ├── migrations/                    # Its tables, applied at start
+│   │   ├── tests/
 │   │   ├── Dockerfile
-│   │   └── package.json
+│   │   └── Cargo.toml
 │   │
 │   └── api-gateway/                       # Node.js — NestJS, JWT
 │       ├── src/
@@ -398,7 +401,7 @@ docker-compose logs -f aggregator-service
 curl http://localhost:5000/api/parking/status
 
 # Seed test data
-docker-compose exec postgres psql -U parking_admin -d smart_parking -f /docker-entrypoint-initdb.d/init.sql
+make seed
 ```
 
 ---
@@ -577,6 +580,9 @@ Camera → Detection Service (vehicle.detected)
 
 ### History (via API Gateway → History Service)
 
+The gateway is not built yet. Until then the service answers on `http://localhost:3003` only, with its own paths: see
+[its README](services/history-service/README.md).
+
 | Method | Endpoint                      | Description                   |
 | ------ | ----------------------------- | ----------------------------- |
 | `GET`  | `/api/history/sessions`       | Get parking session history   |
@@ -589,38 +595,17 @@ Camera → Detection Service (vehicle.detected)
 
 ### Core Tables
 
-```sql
--- Registered Vehicles
-CREATE TABLE vehicles (
-    id            SERIAL PRIMARY KEY,
-    plate_number  VARCHAR(20) UNIQUE NOT NULL,
-    owner_name    VARCHAR(100),
-    vehicle_type  VARCHAR(20),
-    created_at    TIMESTAMP DEFAULT NOW(),
-    updated_at    TIMESTAMP DEFAULT NOW()
-);
+PostgreSQL. The full definitions are in [`infra/docker/postgres/init.sql`](infra/docker/postgres/init.sql).
 
--- Parking Sessions
-CREATE TABLE parking_sessions (
-    id            SERIAL PRIMARY KEY,
-    slot_id       VARCHAR(10),
-    plate_number  VARCHAR(20),
-    entry_time    TIMESTAMP NOT NULL,
-    exit_time     TIMESTAMP,
-    is_registered BOOLEAN DEFAULT FALSE,
-    camera_id     VARCHAR(20)
-);
+| Table | Owner | Holds |
+| ----- | ----- | ----- |
+| `vehicles` | Verification Service | Registered plates (unique), owner name, vehicle type |
+| `parking_sessions` | History Service | One row per stay: slot, camera, track, plate if read, entry and exit. At most one open stay per slot |
+| `track_plates` | History Service | The latest plate of each tracked vehicle, for a few minutes, until it reaches its slot |
+| `alerts` | History Service | Crashes and unregistered parking |
+| `users` | API Gateway (planned) | Login accounts |
 
--- Alerts
-CREATE TABLE alerts (
-    id            SERIAL PRIMARY KEY,
-    alert_type    VARCHAR(30) NOT NULL,
-    severity      VARCHAR(10),
-    camera_id     VARCHAR(20),
-    details       JSONB,
-    created_at    TIMESTAMP DEFAULT NOW()
-);
-```
+The History Service creates and upgrades its own tables at start ([`services/history-service/migrations`](services/history-service/migrations)).
 
 ---
 
@@ -767,14 +752,14 @@ curl "http://localhost:5000/api/history/vehicle/ABC-1234" \
 ## 🗺 Roadmap
 
 - [x] Project folder structure
-- [ ] Detection + Tracking service implementation
-- [ ] Slot occupancy service
-- [ ] ANPR pipeline
-- [ ] Dynamic slot detection
-- [ ] Crash detection module
+- [x] Detection + Tracking service implementation
+- [x] Slot occupancy service
+- [x] ANPR pipeline
+- [x] Dynamic slot detection
+- [x] Crash detection module
 - [x] Vehicle verification service
 - [x] Parking aggregator
-- [ ] History service
+- [x] History service (Rust)
 - [ ] API Gateway with JWT auth
 - [ ] React dashboard (Admin + User)
 - [ ] Docker Compose orchestration
