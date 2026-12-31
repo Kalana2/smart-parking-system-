@@ -24,6 +24,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STABLE: Duration = Duration::from_secs(30);
 const MAX_RETURNS: i32 = 4; // with the waits above, a message that breaks the connection holds the queue up for about 30 s
 const MAX_DEAD: i32 = 1000;
+const DEAD_FOR_MS: i32 = 7 * 24 * 3600 * 1000; // such a message can hold a plate, so it is not kept for ever
 
 /// Keeps a connection to the broker until `stop`, waiting 1, 2, 4 ... 30 seconds between attempts.
 pub async fn run(rabbit: Rabbit, parser: Parser, store: Store, connected: watch::Sender<bool>, mut stop: watch::Receiver<bool>) {
@@ -108,6 +109,7 @@ async fn subscribe(rabbit: &Rabbit) -> Result<(Connection, lapin::Consumer), lap
     let dead = format!("{queue}.dead");
     let mut limits = FieldTable::default();
     limits.insert("x-max-length".into(), AMQPValue::LongInt(MAX_DEAD));
+    limits.insert("x-message-ttl".into(), AMQPValue::LongInt(DEAD_FOR_MS));
     channel.queue_declare(dead.as_str().into(), durable, limits).await?;
     let mut limits = FieldTable::default();
     limits.insert("x-queue-type".into(), AMQPValue::LongString("quorum".into()));
@@ -197,7 +199,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_outage_is_waited_out_with_the_same_message() {
+        let started = tokio::time::Instant::now();
         assert_eq!(attempts(FREE, &[down, down, down, || Ok(())], false).await, (true, 4));
+        assert_eq!(started.elapsed().as_secs(), 1 + 2 + 4);
     }
 
     #[tokio::test]

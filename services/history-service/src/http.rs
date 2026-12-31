@@ -4,7 +4,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, Request, State, rejection::QueryRejection},
+    extract::{
+        Path, Query, Request, State,
+        rejection::{PathRejection, QueryRejection},
+    },
     http::{StatusCode, header::HOST},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -96,7 +99,7 @@ async fn readyz(State(app): Shared) -> Response {
     } else if !*app.connected.borrow() {
         "the broker is not connected"
     } else if app.store.ping().await.is_err() {
-        "the database is not reachable"
+        "the database is not reachable or not writable"
     } else {
         return Json(json!({ "status": "ready" })).into_response();
     };
@@ -120,9 +123,12 @@ async fn active(State(app): Shared, params: Params) -> Result<Response, ApiError
     Ok(Json(json!({ "sessions": app.store.active().await? })).into_response())
 }
 
-async fn vehicle_sessions(State(app): Shared, Path(plate): Path<String>, params: Params) -> Result<Response, ApiError> {
+async fn vehicle_sessions(State(app): Shared, plate: Result<Path<String>, PathRejection>, params: Params) -> Result<Response, ApiError> {
     let params = checked(params, &["from", "to", "limit", "before_id"])?;
-    let plate = clean_plate(&plate).ok_or(ApiError::BadRequest("not a plate: 2 to 20 letters A-Z and digits"))?;
+    let plate = plate
+        .ok()
+        .and_then(|Path(plate)| clean_plate(&plate))
+        .ok_or(ApiError::BadRequest("not a plate: 2 to 20 letters A-Z and digits"))?;
     let page = page(&params)?;
     let rows = app.store.sessions(None, Some(&plate), &page).await?;
     let next = next_id(&page, rows.len(), rows.last().map(|s| s.id));
@@ -240,6 +246,7 @@ mod tests {
         assert!(read(&[("from", start), ("to", day_31)]).is_ok());
         assert!(read(&[("from", start), ("to", "2027-02-01T00:00:01Z")]).is_err());
         assert!(read(&[("from", day_31), ("to", start)]).is_err());
+        assert!(read(&[("from", start), ("to", start)]).is_err());
         assert!(read(&[("from", "2027-01-01")]).is_err());
         let both = read(&[("from", start), ("to", day_31)]);
         assert_eq!(read(&[("from", start)]), both);

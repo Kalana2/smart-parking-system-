@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{common::*, service::*};
-use lapin::{Connection, ConnectionProperties, options::*, types::FieldTable, uri::AMQPUri};
+use lapin::{Connection, ConnectionProperties, ExchangeKind, options::*, types::FieldTable, uri::AMQPUri};
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -22,11 +22,14 @@ pub struct Rig {
 }
 
 /// The settings of a service with a database, a broker queue and an exchange of its own.
-async fn settings_and_broker(db: &Db, amqp: &str) -> (Vec<(&'static str, String)>, Broker) {
+pub async fn settings_and_broker(db: &Db, amqp: &str) -> (Vec<(&'static str, String)>, Broker) {
     let name = format!("history-test-{}", Uuid::new_v4().simple());
     let uri: AMQPUri = amqp.parse().unwrap();
     let connection = Connection::connect(amqp, ConnectionProperties::default()).await.unwrap();
     let channel = connection.create_channel().await.unwrap();
+    // As the other services declare it: a service that declared it differently would be refused.
+    let durable = ExchangeDeclareOptions { durable: true, ..Default::default() };
+    channel.exchange_declare(name.as_str().into(), ExchangeKind::Topic, durable, FieldTable::default()).await.unwrap();
     let broker = Broker { _connection: connection, channel, queue: name.clone(), exchange: name.clone() };
     let settings = vec![
         ("POSTGRES_HOST", db.options.get_host().to_string()),
@@ -47,7 +50,7 @@ async fn settings_and_broker(db: &Db, amqp: &str) -> (Vec<(&'static str, String)
 /// Runs a test on a new database (prepared by `sql`) with the program started on it and ready.
 pub async fn with_rig<F: Future<Output = ()>>(extra: &[(&'static str, &str)], sql: &'static str, test: impl FnOnce(Rig) -> F) {
     let Ok(amqp) = std::env::var("TEST_AMQP_URL") else {
-        eprintln!("SKIPPED: set TEST_AMQP_URL to run against a real RabbitMQ");
+        skipped("TEST_AMQP_URL");
         return;
     };
     with_db(|db| async move {
@@ -57,7 +60,7 @@ pub async fn with_rig<F: Future<Output = ()>>(extra: &[(&'static str, &str)], sq
         let (mut settings, broker) = settings_and_broker(&db, &amqp).await;
         settings.extend(extra.iter().map(|(name, value)| (*name, value.to_string())));
         let service = Service::start(&settings);
-        wait_until("it is ready", || service.get("/readyz").0 == 200);
+        service.wait_ready(200);
         test(Rig { db, broker, settings, service, synced: 0 }).await;
     })
     .await;
@@ -192,8 +195,8 @@ async fn ac1_to_ac7_and_ac14_the_life_of_a_session() {
         let closed = [stay("A1", "cam-2", 9, 10, Some(40))];
         assert_eq!(stays(&rig.sessions()), closed);
 
-        // AC5: a redelivered or late occupied from before the exit does not reopen. AC6: nor does the same free again.
-        for late in [first.clone(), handover.clone(), occ(39, "A1", "cam-3", 3), free.clone()] {
+        // AC5: a redelivered or late occupied does not reopen. AC6: nor does the same free again.
+        for late in [first.clone(), handover.clone(), occ(30, "A1", "cam-3", 3), occ(39, "A1", "cam-2", 9), free.clone()] {
             rig.slot(late).await;
         }
         rig.sync().await;
@@ -213,6 +216,17 @@ async fn ac1_to_ac7_and_ac14_the_life_of_a_session() {
         }
         rig.sync().await;
         assert_eq!(stays(&rig.sessions()), two);
+
+        // AC5: a car seen by a camera whose clock is a little behind is still a stay, from when the slot was free.
+        rig.slot(occ(100, "C1", "cam-1", 5)).await;
+        rig.slot(leave(200, "C1", "cam-1", 5)).await;
+        let behind = occ(199, "C1", "cam-2", 9);
+        rig.slot(behind.clone()).await;
+        rig.slot(leave(4000, "C1", "cam-2", 9)).await;
+        rig.slot(behind).await;
+        rig.sync().await;
+        let clocks = [stay("C1", "cam-1", 5, 100, Some(200)), stay("C1", "cam-2", 9, 200, Some(4000))];
+        assert_eq!(stays(&rig.sessions())[2..], clocks);
         rig.finish().await;
     })
     .await;
@@ -227,11 +241,11 @@ pub fn listed(slot: &str, status: &str, updated: i64) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn ac8_ac9_ac10_snapshots() {
     with_rig(&[], "", |mut rig| async move {
-        for (seconds, slot) in [(10, "equal"), (10, "older"), (50, "newer"), (10, "gone"), (100, "same"), (200, "later"), (10, "kept")] {
+        for (seconds, slot) in [(45, "equal"), (10, "older"), (50, "newer"), (10, "gone"), (100, "same"), (200, "later"), (10, "kept")] {
             rig.slot(occ(seconds, slot, "cam-1", 5)).await;
         }
         let slots = json!([
-            listed("equal", "free", 10),
+            listed("equal", "free", 45),
             listed("older", "free", 30),
             listed("newer", "free", 40),
             listed("kept", "occupied", 90),
@@ -247,7 +261,7 @@ async fn ac8_ac9_ac10_snapshots() {
             rows
         };
         let expected = [
-            stay("equal", "cam-1", 5, 10, None),     // AC8: did not start before `updated`
+            stay("equal", "cam-1", 5, 45, None),     // AC8: `updated` is not later, and it began under a minute ago
             stay("gone", "cam-1", 5, 10, Some(100)), // AC9
             stay("kept", "cam-1", 5, 10, None),      // AC10: camera unchanged too
             stay("later", "cam-1", 5, 200, None),    // AC9: started after the snapshot
@@ -380,6 +394,7 @@ async fn ac15_one_alert_per_session_of_an_unregistered_car() {
             ["U1", "U2", "U3"].iter().map(|slot| json!({ "session_id": rig.session(slot)["id"], "slot_id": slot })).collect();
         assert_eq!(alerts.iter().map(|a| a["details"].clone()).collect::<Vec<_>>(), expected);
         assert!(alerts.iter().all(|a| a["type"] == "unregistered_parking"), "{alerts:?}");
+        assert_eq!(alerts.iter().map(|a| &a["camera_id"]).collect::<Vec<_>>(), ["c1", "c3", "c4"]);
         let whole = Value::from(alerts).to_string().to_uppercase();
         assert!(!whole.contains("BADCAR"), "an alert names a plate: {whole}");
         rig.finish().await;
@@ -407,6 +422,30 @@ async fn ac16_a_crash_is_stored_once_with_its_details() {
         assert_eq!(one["details"]["location"], json!([10.5, 20.25]));
         assert_eq!(one["details"]["reason"], "velocity");
         assert_eq!(one["created_at"], text(5));
+        rig.finish().await;
+    })
+    .await;
+}
+
+// AC8: a slot service that restarted no longer knows when a free slot was freed, and says 1970.
+#[tokio::test(flavor = "multi_thread")]
+async fn ac8_a_free_lost_with_the_slot_services_memory_is_still_repaired() {
+    with_rig(&[], "", |mut rig| async move {
+        let never = json!({ "slot_id": "R1", "status": "free", "camera_id": null, "updated": "1970-01-01T00:00:00Z" });
+        let snapshot = |seconds| body(seconds, json!({ "slots": [never] }));
+        rig.slot(occ(0, "R1", "c1", 5)).await;
+        rig.plate(ver(1, "c1", 5, "CARA1", true)).await;
+        // Sent up to a minute after the car came, the snapshot may simply have been overtaken by it.
+        rig.send("slot.snapshot.v1", snapshot(60)).await;
+        rig.sync().await;
+        assert_eq!(stays(&rig.sessions()), [stay("R1", "c1", 5, 0, None)]);
+        rig.send("slot.snapshot.v1", snapshot(61)).await;
+        rig.slot(occ(7200, "R1", "c1", 8)).await;
+        rig.plate(ver(7201, "c1", 8, "CARB2", false)).await;
+        rig.sync().await;
+        let rows = rig.sessions();
+        assert_eq!(stays(&rows), [stay("R1", "c1", 5, 0, Some(61)), stay("R1", "c1", 8, 7200, None)]);
+        assert_eq!((&rows[0]["plate_number"], &rows[1]["plate_number"]), (&json!("CARA1"), &json!("CARB2")));
         rig.finish().await;
     })
     .await;
@@ -471,6 +510,7 @@ async fn ac17_bad_messages_are_dropped_and_the_edges_are_not() {
             (slot_key, padded(occ(1, "S-big", "c1", 1), 64 * 1024 + 1).into()),
             (plate_key, edit(ver(1, "c1", 1, "AAA111", true), "track_id", json!(2_147_483_648_i64)).into()),
             (plate_key, ver(1, &fifty_one, 1, "AAA111", true).into()),
+            (plate_key, edit(ver(1, "c1", 1, "AAA111", true), "timestamp", json!(ahead(6))).into()),
             (crash_key, crash("bad-track", |e| e["track_ids"] = json!([2_147_483_648_i64])).into()),
             (crash_key, crash(&fifty_one, |_| {}).into()),
             (crash_key, crash("bad-severity", |e| e["severity"] = json!("enormous")).into()),
@@ -551,14 +591,14 @@ async fn ac18_ac20_a_database_outage_loses_and_reorders_nothing() {
         rig.slot(occ(20, "D1", "c1", 2)).await;
         rig.slot(leave(30, "D1", "c1", 2)).await;
         rig.slot(occ(40, "D1", "c1", 3)).await;
-        wait_until("it is not ready", || rig.service.get("/readyz").0 == 503);
+        rig.service.wait_ready(503);
         assert_eq!(rig.service.get("/healthz").0, 200);
         assert_eq!(rig.service.get("/sessions"), (500, json!({ "error": "internal error" })));
         tokio::time::sleep(Duration::from_millis(2500)).await;
 
         allow_connections(&rig.db, true).await;
         rig.sync().await;
-        wait_until("it is ready again", || rig.service.get("/readyz").0 == 200);
+        rig.service.wait_ready(200);
         let expected = [stay("D1", "c1", 1, 0, Some(10)), stay("D1", "c1", 2, 20, Some(30)), stay("D1", "c1", 3, 40, None)];
         assert_eq!(stays(&rig.sessions()), expected);
 
@@ -599,9 +639,13 @@ async fn ac18_a_service_killed_during_an_outage_loses_nothing() {
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
         drop(rig.service); // SIGKILL
+        rig.service = Service::start(&rig.settings);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        drop(rig.service); // and once more: a few interruptions must not get a good message set aside
         allow_connections(&rig.db, true).await;
         rig.service = Service::start(&rig.settings);
         rig.sync().await;
+        assert_eq!(rig.broker.waiting(&format!("{}.dead", rig.broker.queue)).await, 0);
 
         assert_eq!(stays(&rig.sessions()), [stay("K1", "c1", 1, 0, Some(10)), stay("K1", "c1", 2, 20, None)]);
         rig.finish().await;
@@ -613,7 +657,7 @@ async fn ac18_a_service_killed_during_an_outage_loses_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn ac20_ready_needs_the_broker_and_the_database() {
     let Ok(amqp) = std::env::var("TEST_AMQP_URL") else {
-        eprintln!("SKIPPED: set TEST_AMQP_URL to run against a real RabbitMQ");
+        skipped("TEST_AMQP_URL");
         return;
     };
     with_db(|db| async move {
@@ -635,7 +679,7 @@ async fn ac20_ready_needs_the_broker_and_the_database() {
         assert_eq!(service.get("/readyz").0, 503, "ready without a database");
         assert_eq!(service.get("/healthz").0, 200);
         allow_connections(&db, true).await;
-        wait_until("it is ready", || service.get("/readyz").0 == 200);
+        service.wait_ready(200);
         assert_eq!(service.get("/sessions"), (200, json!({ "sessions": [], "next_before_id": null })));
         service.stop();
         broker.remove().await;
@@ -807,6 +851,13 @@ async fn ac22_ac24_lists_of_sessions() {
         }
         refused(&rig, "/vehicles/ABC1234/sessions?limit=101");
         refused(&rig, "/vehicles/ABC1234/sessions?slot_id=A");
+        assert_eq!(tracks(&format!("/sessions?slot_id={}", "%C3%A9".repeat(50))), Vec::<i64>::new(), "50 characters, 100 bytes");
+
+        // AC22: by id, also when an event arrives late: ordered by time, paging by id would skip or repeat rows.
+        let late = "INSERT INTO parking_sessions (slot_id, camera_id, track_id, entry_time, holder_since)
+            VALUES ('L', 'c', 999, '2026-05-30T08:00:00Z', '2026-05-30T08:00:00Z')";
+        sqlx::query(late).execute(&rig.db.pool).await.unwrap();
+        assert_eq!(tracks("/sessions?limit=2"), [999, 120]);
         rig.finish().await;
     })
     .await;
@@ -870,6 +921,10 @@ async fn ac25_lists_of_alerts() {
         ] {
             refused(&rig, &format!("/alerts?{bad}"));
         }
+        let late = "INSERT INTO alerts (event_id, alert_type, camera_id, details, created_at)
+            VALUES (gen_random_uuid(), 'crash', 'late', '{}', '2026-05-30T08:00:00Z')";
+        sqlx::query(late).execute(&rig.db.pool).await.unwrap();
+        assert_eq!(cameras("/alerts?limit=2"), ["late", "c120"]);
         rig.finish().await;
     })
     .await;
@@ -883,6 +938,7 @@ async fn ac26_errors_say_nothing_and_the_port_is_local() {
         for path in ["/sessions", "/sessions/active", "/vehicles/ABC1234/sessions", "/alerts"] {
             assert_eq!(rig.service.get(path), (500, json!({ "error": "internal error" })), "{path}");
         }
+        assert_eq!(rig.service.get("/readyz").0, 503, "ready without its tables");
         rig.finish().await;
     })
     .await;
@@ -929,7 +985,7 @@ async fn ac27_the_program_upgrades_an_old_database_and_starts_on_it_again() {
 
         rig.service.stop();
         rig.service = Service::start(&rig.settings);
-        wait_until("it is ready again", || rig.service.get("/readyz").0 == 200);
+        rig.service.wait_ready(200);
         assert_eq!(rig.sessions(), before);
 
         let index: Vec<String> = sqlx::query_scalar("SELECT indexdef FROM pg_indexes WHERE indexname = 'parking_sessions_open_slot'")

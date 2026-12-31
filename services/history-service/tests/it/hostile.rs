@@ -7,7 +7,11 @@ use std::{
 };
 
 use crate::{acceptance::*, common::*};
-use lapin::uri::AMQPUri;
+use lapin::{
+    options::QueueDeclareOptions,
+    types::{AMQPValue, FieldTable},
+    uri::AMQPUri,
+};
 use serde_json::{Value, json};
 
 /// Publishes with a content type that is not UTF-8. No client library sends that, so this writes the frames itself.
@@ -56,12 +60,19 @@ fn send_unreadable(exchange: &str, key: &str, body: &[u8]) {
 async fn ac28_a_message_the_client_library_cannot_read_does_not_block_the_queue() {
     with_rig(&[], "", |mut rig| async move {
         send_unreadable(&rig.broker.exchange, "slot.updated.v1", occ(0, "BAD", "c1", 1).as_bytes());
+        rig.service.wait_ready(503); // AC20: it says so while the broker is gone
         rig.slot(occ(1, "GOOD", "c1", 1)).await;
         rig.slot(leave(2, "GOOD", "c1", 1)).await;
         rig.sync_within(Duration::from_secs(50)).await;
         assert_eq!(stays(&rig.sessions()), [stay("GOOD", "c1", 1, 1, Some(2))]);
         let dead = format!("{}.dead", rig.broker.queue);
         assert_eq!(rig.broker.waiting(&dead).await, 1, "the message was not set aside");
+        // Refused by the broker if these are not the limits the queue was made with: 1000 messages, 7 days.
+        let mut limits = FieldTable::default();
+        limits.insert("x-max-length".into(), AMQPValue::LongInt(1000));
+        limits.insert("x-message-ttl".into(), AMQPValue::LongInt(7 * 24 * 3600 * 1000));
+        let durable = QueueDeclareOptions { durable: true, ..Default::default() };
+        rig.broker.channel.queue_declare(dead.as_str().into(), durable, limits).await.unwrap();
         rig.finish().await;
     })
     .await;
@@ -103,7 +114,7 @@ async fn ac29_a_flood_of_sessions_does_not_stall_what_comes_after() {
         sqlx::query(flood).execute(&rig.db.pool).await.unwrap();
         rig.plate(ver(10, "c1", 1, "BAD1", false)).await;
         rig.sync_within(Duration::from_secs(5)).await;
-        assert!(rig.alerts().len() <= 10, "one car raised an alert for every forged slot");
+        assert_eq!(rig.alerts().len(), 10, "one car raises at most 10 alerts");
         rig.send("slot.snapshot.v1", body(20, json!({ "slots": [listed("f1", "occupied", 0), listed("f2", "free", 15)] }))).await;
         rig.sync_within(Duration::from_secs(10)).await;
         let open: Vec<(String, i64)> = sqlx::query_as(

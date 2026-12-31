@@ -2,6 +2,9 @@
 
 use time::{Duration, OffsetDateTime};
 
+/// How far a snapshot may lag behind the slot changes it was sent among.
+const SNAPSHOT_LAG: Duration = Duration::minutes(1);
+
 /// The vehicle holding a slot. Track ids restart, so a track means nothing without its camera.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Holder {
@@ -16,6 +19,7 @@ pub struct OpenSession {
     pub holder: Holder,
     /// When this holder was announced: the entry, or the latest handover.
     pub holder_since: OffsetDateTime,
+    pub has_plate: bool,
 }
 
 /// The latest finished session of a slot.
@@ -23,12 +27,14 @@ pub struct OpenSession {
 pub struct LastSession {
     pub holder: Holder,
     pub entry: OffsetDateTime,
+    pub holder_since: OffsetDateTime,
     pub exit: OffsetDateTime,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum OnOccupied {
-    Open,
+    /// A new stay, from this time.
+    Open(OffsetDateTime),
     /// The slot changed cameras, or its camera gave the car a new track id: one stay, new holder.
     HandOver(i32),
     Ignore,
@@ -39,9 +45,20 @@ pub fn on_occupied(open: Option<&OpenSession>, last: Option<&LastSession>, holde
         // An event older than the current holder is a late copy: it must not hand the slot back.
         return if at > open.holder_since && *holder != open.holder { OnOccupied::HandOver(open.id) } else { OnOccupied::Ignore };
     }
-    let Some(last) = last else { return OnOccupied::Open };
-    let already_recorded = last.holder == *holder && last.entry == at;
-    if at < last.exit || already_recorded { OnOccupied::Ignore } else { OnOccupied::Open }
+    let Some(last) = last else { return OnOccupied::Open(at) };
+    let same_vehicle = last.holder == *holder;
+    // Before the last exit it is a late copy, unless it names a vehicle announced after the last holder: then its camera's
+    // clock is a little behind, and dropping it would lose the whole stay.
+    let late_copy = at < last.exit && (same_vehicle || at <= last.holder_since);
+    if late_copy || (same_vehicle && at == last.entry) { OnOccupied::Ignore } else { OnOccupied::Open(at.max(last.exit)) }
+}
+
+/// May a plate stored for the new holder be put on a session that is handed over?
+///
+/// Not over the plate the car already has: detection may have restarted and given it the track id of an earlier car. For the
+/// same reason a reading by the same camera must be newer than the holder before.
+pub fn handover_takes_plate(open: &OpenSession, new: &Holder, seen_at: OffsetDateTime) -> bool {
+    !open.has_plate && (open.holder.camera_id != new.camera_id || seen_at > open.holder_since)
 }
 
 /// Does a `free` that names the leaving vehicle end this session?
@@ -62,8 +79,11 @@ pub struct ListedSlot {
 pub fn snapshot_ends(open: &OpenSession, listed: Option<&ListedSlot>, snapshot_at: OffsetDateTime) -> Option<OffsetDateTime> {
     let end = match listed {
         Some(slot) if slot.occupied => return None,
-        Some(slot) => slot.updated,
-        None => snapshot_at,
+        Some(slot) if slot.updated > open.holder_since => slot.updated,
+        // Free, but not since when: a restarted slot service has forgotten. Right after an `occupied` the snapshot may
+        // simply have been overtaken by it, so only a later one counts.
+        Some(_) if snapshot_at - open.holder_since <= SNAPSHOT_LAG => return None,
+        _ => snapshot_at,
     };
     (end > open.holder_since).then_some(end)
 }
@@ -86,16 +106,16 @@ mod tests {
     }
 
     fn open_since(seconds: i64) -> OpenSession {
-        OpenSession { id: 7, slot_id: "A1".into(), holder: holder("cam-1", 5), holder_since: at(seconds) }
+        OpenSession { id: 7, slot_id: "A1".into(), holder: holder("cam-1", 5), holder_since: at(seconds), has_plate: false }
     }
 
     fn last(entry: i64, exit: i64) -> LastSession {
-        LastSession { holder: holder("cam-1", 5), entry: at(entry), exit: at(exit) }
+        LastSession { holder: holder("cam-1", 5), entry: at(entry), holder_since: at(entry), exit: at(exit) }
     }
 
     #[test]
     fn a_slot_with_no_history_opens_a_session() {
-        assert_eq!(on_occupied(None, None, &holder("cam-1", 5), at(0)), OnOccupied::Open);
+        assert_eq!(on_occupied(None, None, &holder("cam-1", 5), at(0)), OnOccupied::Open(at(0)));
     }
 
     #[test]
@@ -113,20 +133,41 @@ mod tests {
     }
 
     #[test]
+    fn the_same_holder_again_is_not_a_handover() {
+        assert_eq!(on_occupied(Some(&open_since(0)), None, &holder("cam-1", 5), at(10)), OnOccupied::Ignore);
+    }
+
+    #[test]
+    fn a_handover_takes_a_stored_plate_only_when_it_can_be_this_cars() {
+        let open = open_since(10);
+        assert!(!handover_takes_plate(&open, &holder("cam-1", 6), at(10)));
+        assert!(handover_takes_plate(&open, &holder("cam-1", 6), at(11)));
+        assert!(handover_takes_plate(&open, &holder("cam-2", 6), at(0)));
+        assert!(!handover_takes_plate(&OpenSession { has_plate: true, ..open }, &holder("cam-2", 6), at(11)));
+    }
+
+    #[test]
     fn an_occupied_from_before_the_last_exit_does_not_reopen() {
         assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 5), at(0)), OnOccupied::Ignore);
-        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 6), at(59)), OnOccupied::Ignore);
+        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 5), at(59)), OnOccupied::Ignore);
+        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 6), at(0)), OnOccupied::Ignore);
+    }
+
+    #[test]
+    fn a_car_seen_by_a_slow_clock_starts_when_the_last_one_left() {
+        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-2", 6), at(59)), OnOccupied::Open(at(60)));
+        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-2", 6), at(1)), OnOccupied::Open(at(60)));
     }
 
     #[test]
     fn a_new_car_may_arrive_at_the_moment_the_last_one_left() {
-        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 6), at(60)), OnOccupied::Open);
+        assert_eq!(on_occupied(None, Some(&last(0, 60)), &holder("cam-1", 6), at(60)), OnOccupied::Open(at(60)));
     }
 
     #[test]
     fn a_stay_of_no_length_is_recorded_once() {
         assert_eq!(on_occupied(None, Some(&last(60, 60)), &holder("cam-1", 5), at(60)), OnOccupied::Ignore);
-        assert_eq!(on_occupied(None, Some(&last(60, 60)), &holder("cam-1", 6), at(60)), OnOccupied::Open);
+        assert_eq!(on_occupied(None, Some(&last(60, 60)), &holder("cam-1", 6), at(60)), OnOccupied::Open(at(60)));
     }
 
     #[test]
@@ -143,7 +184,8 @@ mod tests {
         let open = open_since(10);
         let slot = |occupied, updated| ListedSlot { slot_id: "A1".into(), occupied, updated: at(updated) };
         assert_eq!(snapshot_ends(&open, Some(&slot(false, 20)), at(60)), Some(at(20)));
-        assert_eq!(snapshot_ends(&open, Some(&slot(false, 10)), at(60)), None);
+        assert_eq!(snapshot_ends(&open, Some(&slot(false, 10)), at(70)), None, "it may have been overtaken");
+        assert_eq!(snapshot_ends(&open, Some(&slot(false, 10)), at(71)), Some(at(71)));
         assert_eq!(snapshot_ends(&open, Some(&slot(true, 20)), at(60)), None);
     }
 

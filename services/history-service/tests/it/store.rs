@@ -77,7 +77,10 @@ async fn delivering_everything_again_changes_nothing() {
             event("crash.detected.v1", 61, crash_fields()),
         ];
         record(&db.store, &events).await;
+        let plates = async || sessions(&db.store).await.into_iter().map(|s| s.plate_number).collect::<Vec<_>>();
         let once = (stays(&db.store).await, alerts(&db.store).await.len());
+        let plates_once = plates().await;
+        assert_eq!(plates_once, [Some("ABC1234".into()), None]);
         assert_eq!(once.0, [stay("A1", "cam-2", 8, 0, Some(60)), stay("A1", "cam-2", 9, 60, None)]);
         assert_eq!(once.1, 2);
         for event in &events {
@@ -86,6 +89,7 @@ async fn delivering_everything_again_changes_nothing() {
         }
         record(&db.store, &events).await;
         assert_eq!((stays(&db.store).await, alerts(&db.store).await.len()), once);
+        assert_eq!(plates().await, plates_once);
     })
     .await;
 }
@@ -140,8 +144,9 @@ async fn an_old_plate_is_not_given_to_a_new_car_with_the_same_track_id() {
         record(&db.store, &[verified(1300, "cam-1", 5, "NEW1", false)]).await;
         assert_eq!(sessions(&db.store).await[0].plate_number, None);
         assert!(alerts(&db.store).await.is_empty());
+        record(&db.store, &[verified(1950, "cam-1", 6, "NEW2", true)]).await;
         let kept: Vec<String> = sqlx::query_scalar("SELECT plate_number FROM track_plates").fetch_all(&db.pool).await.unwrap();
-        assert_eq!(kept, ["NEW1"], "a plate that can no longer be used is not kept");
+        assert_eq!(kept, ["NEW2"], "a plate that can no longer be used is not kept");
     })
     .await;
 }
@@ -292,6 +297,109 @@ async fn ac31_a_snapshot_also_deletes_plates_that_are_too_old_to_use() {
         record(&db.store, &[event("slot.snapshot.v1", 601, json!({ "slots": [] }))]).await;
         let kept: Vec<String> = sqlx::query_scalar("SELECT plate_number FROM track_plates").fetch_all(&db.pool).await.unwrap();
         assert_eq!(kept, ["NEW1"]);
+    })
+    .await;
+}
+
+// AC2, AC13, AC15: detection restarts, the parked car gets a low track id, and an earlier car's plate is still stored for it.
+#[tokio::test]
+async fn ac2_a_handover_does_not_bring_an_earlier_cars_plate() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        record(&db.store, &[verified(0, "cam-1", 1, "BAD1", false), occupied(100, "A1", "cam-1", 7)]).await;
+        record(&db.store, &[verified(101, "cam-1", 7, "GOOD1", true), occupied(210, "A1", "cam-1", 1)]).await;
+        // The same with a car whose own plate was never read.
+        record(&db.store, &[occupied(100, "A2", "cam-1", 8), occupied(211, "A2", "cam-1", 1)]).await;
+        let plates: Vec<_> = sessions(&db.store).await.into_iter().map(|s| (s.plate_number, s.registered)).collect();
+        assert_eq!(plates, [(Some("GOOD1".into()), Some(true)), (None, None)]);
+        assert!(alerts(&db.store).await.is_empty());
+    })
+    .await;
+}
+
+// AC13
+#[tokio::test]
+async fn ac13_a_handover_brings_the_plate_the_new_camera_read() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        record(&db.store, &[verified(0, "cam-2", 8, "READ1", true), occupied(5, "A1", "cam-1", 5), occupied(10, "A1", "cam-2", 8)]).await;
+        // A new track id on the same camera, read after the car was announced under its old one.
+        record(&db.store, &[occupied(20, "A2", "cam-3", 5), verified(25, "cam-3", 6, "READ2", true), occupied(30, "A2", "cam-3", 6)]).await;
+        let plates: Vec<_> = sessions(&db.store).await.into_iter().map(|s| s.plate_number).collect();
+        assert_eq!(plates, [Some("READ1".into()), Some("READ2".into())]);
+    })
+    .await;
+}
+
+// AC12
+#[tokio::test]
+async fn ac12_a_car_across_two_slots_gets_its_plate_in_both() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        record(&db.store, &[occupied(0, "A1", "cam-1", 5), occupied(0, "A2", "cam-1", 5), verified(5, "cam-1", 5, "WIDE1", true)]).await;
+        let plates: Vec<_> = sessions(&db.store).await.into_iter().map(|s| s.plate_number).collect();
+        assert_eq!(plates, [Some("WIDE1".into()), Some("WIDE1".into())]);
+    })
+    .await;
+}
+
+// AC5, AC6
+#[tokio::test]
+async fn ac6_a_repeat_is_compared_with_the_latest_stay_not_the_first() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        let events =
+            [occupied(0, "A1", "cam-1", 5), freed(10, "A1", "cam-1", 5), occupied(20, "A1", "cam-1", 6), freed(30, "A1", "cam-1", 6)];
+        record(&db.store, &events).await;
+        record(&db.store, &events[2..3]).await;
+        assert_eq!(stays(&db.store).await, [stay("A1", "cam-1", 5, 0, Some(10)), stay("A1", "cam-1", 6, 20, Some(30))]);
+    })
+    .await;
+}
+
+// AC11
+#[tokio::test]
+async fn ac11_an_older_reading_does_not_win_after_old_plates_are_deleted() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        let older = verified(5, "cam-1", 5, "AAAA", false);
+        record(&db.store, &[occupied(0, "A1", "cam-1", 5), verified(20, "cam-1", 5, "BBBB", true)]).await;
+        let listed = json!([{ "slot_id": "A1", "status": "occupied", "camera_id": "cam-1", "updated": text(0) }]);
+        record(&db.store, &[event("slot.snapshot.v1", 700, json!({ "slots": listed })), older]).await;
+        assert_eq!(sessions(&db.store).await[0].plate_number.as_deref(), Some("BBBB"));
+        assert!(alerts(&db.store).await.is_empty());
+        // Once the car has left, its plate is no longer needed here.
+        record(&db.store, &[freed(710, "A1", "cam-1", 5), event("slot.snapshot.v1", 720, json!({ "slots": [] }))]).await;
+        let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM track_plates").fetch_one(&db.pool).await.unwrap();
+        assert_eq!(kept, 0);
+    })
+    .await;
+}
+
+// AC32
+#[tokio::test]
+async fn ac32_calls_that_never_end_do_not_use_up_the_connections() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        let mut lock = db.pool.begin().await.unwrap();
+        sqlx::query("LOCK TABLE parking_sessions IN ACCESS EXCLUSIVE MODE").execute(&mut *lock).await.unwrap();
+        let give_up = || tokio::time::timeout(std::time::Duration::from_secs(1), db.store.active());
+        let stuck = tokio::join!(give_up(), give_up(), give_up(), give_up(), give_up());
+        assert!(stuck.0.is_err() && stuck.1.is_err() && stuck.2.is_err() && stuck.3.is_err() && stuck.4.is_err(), "nothing was stuck");
+        assert!(db.store.alerts(None, &ALL).await.unwrap().is_empty());
+        lock.rollback().await.unwrap();
+    })
+    .await;
+}
+
+// AC20
+#[tokio::test]
+async fn ac20_a_database_that_refuses_writes_is_not_ready() {
+    with_db(|db| async move {
+        db.store.migrate().await.unwrap();
+        db.store.ping().await.unwrap();
+        let read_only = Store::new(db.options.clone().options([("default_transaction_read_only", "on")]), Duration::minutes(10));
+        assert!(read_only.ping().await.is_err());
     })
     .await;
 }

@@ -98,9 +98,15 @@ mod tests {
 
     #[test]
     fn refuses_numbers_that_are_not_whole_or_out_of_range() {
-        for (name, value) in
-            [("PORT", "0"), ("PORT", "65536"), ("PORT", "80.5"), ("RABBITMQ_PORT", "x"), ("POSTGRES_PORT", "-1"), ("PLATE_WINDOW_SEC", "0")]
-        {
+        for (name, value) in [
+            ("PORT", "0"),
+            ("PORT", "65536"),
+            ("PORT", "80.5"),
+            ("RABBITMQ_PORT", "x"),
+            ("POSTGRES_PORT", "-1"),
+            ("PLATE_WINDOW_SEC", "0"),
+            ("PLATE_WINDOW_SEC", "86401"),
+        ] {
             assert_eq!(load(&[(name, value)]).err().map(|e| e.name), Some(name), "{name}={value}");
         }
     }

@@ -10,10 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::common::*;
-use lapin::{BasicProperties, Channel, Connection, ConnectionProperties, options::*, types::FieldTable, uri::AMQPUri};
+use crate::{acceptance::settings_and_broker, common::*};
+use lapin::{BasicProperties, Channel, Connection, options::*, types::FieldTable};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 pub struct Service {
     process: Child,
@@ -38,8 +37,11 @@ impl Service {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let service = Self { process, port };
-        wait_until("it listens", || TcpStream::connect(("127.0.0.1", port)).is_ok());
+        let mut service = Self { process, port };
+        wait_until("it listens", || {
+            assert!(service.process.try_wait().unwrap().is_none(), "it ended at once");
+            TcpStream::connect(("127.0.0.1", port)).is_ok()
+        });
         service
     }
 
@@ -55,12 +57,22 @@ impl Service {
     }
 
     pub fn get_as(&self, path: &str, host: &str) -> (u16, Value) {
-        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        write!(stream, "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").unwrap();
+        self.ask(path, &format!("Host: {host}\r\n")).unwrap()
+    }
+
+    fn ask(&self, path: &str, headers: &str) -> std::io::Result<(u16, Value)> {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        write!(stream, "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n")?;
         let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
+        stream.read_to_string(&mut answer)?;
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
-        (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(body).unwrap_or(Value::Null))
+        Ok((head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(body).unwrap_or(Value::Null)))
+    }
+
+    /// Waits for this answer of /readyz. A connection that fails meanwhile is only "not yet".
+    pub fn wait_ready(&self, status: u16) {
+        wait_until(&format!("/readyz says {status}"), || self.ask("/readyz", "Host: localhost\r\n").is_ok_and(|a| a.0 == status));
     }
 
     /// Asks it to stop as Docker does, and returns everything it logged.
@@ -115,6 +127,7 @@ fn only_known_hosts_are_served() {
         assert_eq!(service.get_as(path, "evil.example").0, 421, "{path}");
     }
     assert_eq!(service.get_as("/healthz", "evil.example").0, 200);
+    assert_eq!(service.ask("/sessions", "").unwrap().0, 421, "no Host at all");
     assert_eq!(service.get_as("/nothing", "LOCALHOST:3003"), (404, json!({ "error": "not found" })));
 }
 
@@ -132,6 +145,7 @@ fn bad_parameters_get_a_reason() {
         "/sessions?plate=ABC1234",
         "/sessions/active?limit=5",
         "/vehicles/AB%C3%87/sessions",
+        "/vehicles/%FF/sessions",
         "/vehicles/%27%20OR%201=1/sessions",
         "/alerts?type=fire",
     ] {
@@ -179,32 +193,13 @@ impl Broker {
 #[tokio::test(flavor = "multi_thread")]
 async fn events_from_the_broker_become_history_over_http() {
     let Ok(amqp) = std::env::var("TEST_AMQP_URL") else {
-        eprintln!("SKIPPED: set TEST_AMQP_URL to run against a real RabbitMQ");
+        skipped("TEST_AMQP_URL");
         return;
     };
     with_db(|db| async move {
-        let name = format!("history-test-{}", Uuid::new_v4().simple());
-        let uri: AMQPUri = amqp.parse().unwrap();
-        let connection = Connection::connect(&amqp, ConnectionProperties::default()).await.unwrap();
-        let channel = connection.create_channel().await.unwrap();
-        let broker = Broker { _connection: connection, channel, queue: name.clone(), exchange: name.clone() };
-
-        let password = url_password(&std::env::var("TEST_DATABASE_URL").unwrap());
-        let settings = [
-            ("POSTGRES_HOST", db.options.get_host().to_string()),
-            ("POSTGRES_PORT", db.options.get_port().to_string()),
-            ("POSTGRES_USER", db.options.get_username().to_string()),
-            ("POSTGRES_PASSWORD", password),
-            ("POSTGRES_DB", db.options.get_database().unwrap().to_string()),
-            ("RABBITMQ_HOST", uri.authority.host.clone()),
-            ("RABBITMQ_PORT", uri.authority.port.to_string()),
-            ("RABBITMQ_USER", uri.authority.userinfo.username.clone()),
-            ("RABBITMQ_PASSWORD", uri.authority.userinfo.password.clone()),
-            ("RABBITMQ_QUEUE", name.clone()),
-            ("RABBITMQ_EXCHANGE", name),
-        ];
+        let (settings, broker) = settings_and_broker(&db, &amqp).await;
         let service = Service::start(&settings);
-        wait_until("it is ready", || service.get("/readyz").0 == 200);
+        service.wait_ready(200);
 
         let slot = |status: &str, seconds| body(seconds, slot_fields(status, "A1", "cam-1", 5));
         broker.send("slot.updated.v1", b"not json ABC1234").await;

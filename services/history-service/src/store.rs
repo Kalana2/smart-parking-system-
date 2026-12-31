@@ -1,19 +1,24 @@
 //! Postgres. One event is one transaction, so a crash half-way leaves nothing behind and the event simply comes again.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    ops::{Deref, DerefMut},
+};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{
-    FromRow, PgConnection, PgPool, Row,
-    postgres::{PgConnectOptions, PgPoolOptions},
+    Connection, FromRow, PgConnection, PgPool, Postgres, Row,
+    pool::PoolConnection,
+    postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow},
+    query::QueryAs,
 };
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
     events::Event,
-    history::{Holder, LastSession, OnOccupied, OpenSession, free_ends, on_occupied, plate_applies, snapshot_ends},
+    history::{Holder, LastSession, OnOccupied, OpenSession, free_ends, handover_takes_plate, on_occupied, plate_applies, snapshot_ends},
 };
 
 const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -36,9 +41,7 @@ impl From<sqlx::Error> for StoreError {
     fn from(error: sqlx::Error) -> Self {
         if let sqlx::Error::Database(db) = &error {
             let code = db.code().unwrap_or_default().into_owned();
-            // 22 is bad data and 23 a broken constraint. A duplicate (23505) means another writer got in between: retry.
-            let bad_data = (code.starts_with("22") || code.starts_with("23")) && code != "23505";
-            return if bad_data { Self::Data(code) } else { Self::Unavailable(code) };
+            return if refuses_the_data(&code) { Self::Data(code) } else { Self::Unavailable(code) };
         }
         let kind = match error {
             sqlx::Error::Io(e) => e.kind().to_string(),
@@ -48,6 +51,11 @@ impl From<sqlx::Error> for StoreError {
         };
         Self::Unavailable(kind)
     }
+}
+
+/// 22 is bad data and 23 a broken constraint. A duplicate (23505) means another writer got in between: that is worth a retry.
+fn refuses_the_data(code: &str) -> bool {
+    (code.starts_with("22") || code.starts_with("23")) && code != "23505"
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -115,13 +123,34 @@ impl Store {
         })
     }
 
+    /// Can events be recorded? A standby, or a database set to read-only, answers but cannot.
     pub async fn ping(&self) -> Result<(), StoreError> {
-        in_time(async { sqlx::query("SELECT 1 FROM parking_sessions LIMIT 1").execute(&self.pool).await.map(drop) }).await
+        let check = "SELECT current_setting('transaction_read_only')::boolean, EXISTS (SELECT FROM parking_sessions)";
+        let rows: Vec<(bool, bool)> = self.read(sqlx::query_as(check)).await?;
+        if rows.iter().any(|(read_only, _)| *read_only) { Err(StoreError::Unavailable("read-only".into())) } else { Ok(()) }
+    }
+
+    async fn lease(&self) -> sqlx::Result<Lease> {
+        Ok(Lease(Some(self.pool.acquire().await?)))
+    }
+
+    async fn read<T>(&self, query: QueryAs<'_, Postgres, T, PgArguments>) -> Result<Vec<T>, StoreError>
+    where
+        T: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+    {
+        in_time(async {
+            let mut lease = self.lease().await?;
+            let rows = query.fetch_all(&mut *lease).await?;
+            lease.give_back();
+            Ok(rows)
+        })
+        .await
     }
 
     pub async fn record(&self, event: &Event) -> Result<(), StoreError> {
         in_time(async {
-            let mut tx = self.pool.begin().await?;
+            let mut lease = self.lease().await?;
+            let mut tx = lease.begin().await?;
             match event {
                 Event::Occupied { slot_id, holder, at } => self.occupied(&mut tx, slot_id, holder, *at).await?,
                 Event::Freed { slot_id, holder, at } => {
@@ -156,7 +185,9 @@ impl Store {
                     insert_alert(&mut tx, *event_id, "crash", Some(severity), camera_id, details, *at).await?;
                 }
             }
-            tx.commit().await
+            tx.commit().await?;
+            lease.give_back();
+            Ok(())
         })
         .await
     }
@@ -164,7 +195,7 @@ impl Store {
     async fn occupied(&self, tx: &mut PgConnection, slot_id: &str, holder: &Holder, at: OffsetDateTime) -> sqlx::Result<()> {
         let open = open_session(tx, slot_id).await?;
         let last = last_session(tx, slot_id).await?;
-        let session_id = match on_occupied(open.as_ref(), last.as_ref(), holder, at) {
+        let (session_id, since) = match on_occupied(open.as_ref(), last.as_ref(), holder, at) {
             OnOccupied::Ignore => return Ok(()),
             OnOccupied::HandOver(id) => {
                 sqlx::query("UPDATE parking_sessions SET camera_id = $2, track_id = $3, holder_since = $4 WHERE id = $1")
@@ -174,19 +205,20 @@ impl Store {
                     .bind(at)
                     .execute(&mut *tx)
                     .await?;
-                id
+                (id, at)
             }
-            OnOccupied::Open => {
-                sqlx::query_scalar(
+            OnOccupied::Open(entry) => {
+                let id = sqlx::query_scalar(
                     "INSERT INTO parking_sessions (slot_id, camera_id, track_id, entry_time, holder_since)
                      VALUES ($1, $2, $3, $4, $4) RETURNING id",
                 )
                 .bind(slot_id)
                 .bind(&holder.camera_id)
                 .bind(holder.track_id)
-                .bind(at)
+                .bind(entry)
                 .fetch_one(&mut *tx)
-                .await?
+                .await?;
+                (id, entry)
             }
         };
         // The plate may have been read on the way in, before the car reached its slot.
@@ -195,18 +227,25 @@ impl Store {
             .bind(holder.track_id)
             .fetch_optional(&mut *tx)
             .await?;
-        if let Some(row) = known
-            && plate_applies(row.try_get("seen_at")?, at, self.plate_window)
-        {
+        let Some(row) = known else { return Ok(()) };
+        let seen_at = row.try_get("seen_at")?;
+        if plate_applies(seen_at, since, self.plate_window) && open.is_none_or(|open| handover_takes_plate(&open, holder, seen_at)) {
             let plate: String = row.try_get("plate_number")?;
             set_plate(tx, session_id, slot_id, &holder.camera_id, &plate, row.try_get("is_registered")?, at).await?;
         }
         Ok(())
     }
 
-    /// A plate outside the window can never be used again, and it is personal data: do not keep it.
+    /// A plate outside the window can never be used again, and it is personal data: do not keep it. The one exception is the
+    /// plate an open session shows anyway: its row is how a late copy of an older reading is told from a new one.
     async fn forget_old_plates(&self, tx: &mut PgConnection, at: OffsetDateTime) -> sqlx::Result<()> {
-        sqlx::query("DELETE FROM track_plates WHERE seen_at < $1").bind(at - self.plate_window).execute(tx).await?;
+        sqlx::query(
+            "DELETE FROM track_plates AS p WHERE seen_at < $1 AND NOT EXISTS (SELECT FROM parking_sessions AS s WHERE s.exit_time IS NULL
+                 AND s.camera_id = p.camera_id AND s.track_id = p.track_id AND s.plate_number = p.plate_number)",
+        )
+        .bind(at - self.plate_window)
+        .execute(tx)
+        .await?;
         Ok(())
     }
 
@@ -256,7 +295,7 @@ impl Store {
     }
 
     pub async fn sessions(&self, slot_id: Option<&str>, plate: Option<&str>, page: &Page) -> Result<Vec<Session>, StoreError> {
-        in_time(
+        self.read(
             sqlx::query_as(
                 "SELECT id, slot_id, camera_id, track_id, plate_number, is_registered, entry_time, exit_time FROM parking_sessions
                  WHERE ($1::text IS NULL OR slot_id = $1) AND ($2::text IS NULL OR plate_number = $2)
@@ -269,26 +308,24 @@ impl Store {
             .bind(page.from)
             .bind(page.to)
             .bind(page.before_id)
-            .bind(page.limit)
-            .fetch_all(&self.pool),
+            .bind(page.limit),
         )
         .await
     }
 
     pub async fn active(&self) -> Result<Vec<Session>, StoreError> {
-        in_time(
+        self.read(
             sqlx::query_as(
                 "SELECT id, slot_id, camera_id, track_id, plate_number, is_registered, entry_time, exit_time FROM parking_sessions
                  WHERE exit_time IS NULL ORDER BY id DESC LIMIT $1",
             )
-            .bind(MAX_ACTIVE)
-            .fetch_all(&self.pool),
+            .bind(MAX_ACTIVE),
         )
         .await
     }
 
     pub async fn alerts(&self, kind: Option<&str>, page: &Page) -> Result<Vec<Alert>, StoreError> {
-        in_time(
+        self.read(
             sqlx::query_as(
                 "SELECT id, alert_type, severity, camera_id, details, created_at FROM alerts
                  WHERE ($1::text IS NULL OR alert_type = $1)
@@ -300,10 +337,40 @@ impl Store {
             .bind(page.from)
             .bind(page.to)
             .bind(page.before_id)
-            .bind(page.limit)
-            .fetch_all(&self.pool),
+            .bind(page.limit),
         )
         .await
+    }
+}
+
+/// A connection on loan from the pool, which gets it back only after a call that ended well. The pool would otherwise wait,
+/// without a limit, for the answer to an abandoned query, and five of those would use up all its places.
+struct Lease(Option<PoolConnection<Postgres>>);
+
+impl Lease {
+    fn give_back(mut self) {
+        self.0.take();
+    }
+}
+
+impl Deref for Lease {
+    type Target = PgConnection;
+    fn deref(&self) -> &PgConnection {
+        self.0.as_ref().expect("only give_back and drop take it, and both end the lease")
+    }
+}
+
+impl DerefMut for Lease {
+    fn deref_mut(&mut self) -> &mut PgConnection {
+        self.0.as_mut().expect("only give_back and drop take it, and both end the lease")
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(connection) = self.0.take() {
+            drop(connection.detach());
+        }
     }
 }
 
@@ -315,9 +382,10 @@ async fn in_time<T>(call: impl Future<Output = sqlx::Result<T>>) -> Result<T, St
     }
 }
 
-const OPEN: &str = "SELECT id, slot_id, camera_id, track_id, holder_since FROM parking_sessions WHERE exit_time IS NULL";
-const OPEN_IN_SLOT: &str =
-    "SELECT id, slot_id, camera_id, track_id, holder_since FROM parking_sessions WHERE exit_time IS NULL AND slot_id = $1";
+const OPEN: &str = "SELECT id, slot_id, camera_id, track_id, holder_since, plate_number IS NOT NULL AS has_plate
+    FROM parking_sessions WHERE exit_time IS NULL";
+const OPEN_IN_SLOT: &str = "SELECT id, slot_id, camera_id, track_id, holder_since, plate_number IS NOT NULL AS has_plate
+    FROM parking_sessions WHERE exit_time IS NULL AND slot_id = $1";
 
 fn to_open(row: &sqlx::postgres::PgRow) -> sqlx::Result<OpenSession> {
     Ok(OpenSession {
@@ -325,6 +393,7 @@ fn to_open(row: &sqlx::postgres::PgRow) -> sqlx::Result<OpenSession> {
         slot_id: row.try_get("slot_id")?,
         holder: Holder { camera_id: row.try_get("camera_id")?, track_id: row.try_get("track_id")? },
         holder_since: row.try_get("holder_since")?,
+        has_plate: row.try_get("has_plate")?,
     })
 }
 
@@ -338,7 +407,7 @@ async fn all_open(tx: &mut PgConnection) -> sqlx::Result<Vec<OpenSession>> {
 
 async fn last_session(tx: &mut PgConnection, slot_id: &str) -> sqlx::Result<Option<LastSession>> {
     let row = sqlx::query(
-        "SELECT camera_id, track_id, entry_time, exit_time FROM parking_sessions
+        "SELECT camera_id, track_id, entry_time, holder_since, exit_time FROM parking_sessions
          WHERE slot_id = $1 AND exit_time IS NOT NULL ORDER BY exit_time DESC, id DESC LIMIT 1",
     )
     .bind(slot_id)
@@ -348,6 +417,7 @@ async fn last_session(tx: &mut PgConnection, slot_id: &str) -> sqlx::Result<Opti
         Ok(LastSession {
             holder: Holder { camera_id: row.try_get("camera_id")?, track_id: row.try_get("track_id")? },
             entry: row.try_get("entry_time")?,
+            holder_since: row.try_get("holder_since")?,
             exit: row.try_get("exit_time")?,
         })
     })
@@ -404,4 +474,22 @@ async fn insert_alert(
     .execute(tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_refused_data_is_given_up() {
+        assert!(["22001", "23514", "23502"].into_iter().all(refuses_the_data));
+        assert!(!["23505", "25006", "53300", "57P01", ""].into_iter().any(refuses_the_data));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_without_an_answer_ends() {
+        let started = tokio::time::Instant::now();
+        assert!(matches!(in_time(std::future::pending::<sqlx::Result<()>>()).await, Err(StoreError::Unavailable(_))));
+        assert_eq!(started.elapsed(), CALL_TIMEOUT);
+    }
 }

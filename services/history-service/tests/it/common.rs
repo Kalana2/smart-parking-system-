@@ -1,7 +1,7 @@
 //! Tests with a real Postgres: TEST_DATABASE_URL=postgres://user:pass@host:port/postgres cargo test
 //! Each test makes a database of its own on that server and drops it at the end.
 
-use std::{future::Future, path::Path, str::FromStr};
+use std::{future::Future, io::Write, path::Path, str::FromStr};
 
 use history_service::{
     events::{Event, Parser},
@@ -18,10 +18,16 @@ pub struct Db {
     pub store: Store,
 }
 
+/// Says that a test did nothing. Written past the test harness, which hides what a passing test prints.
+pub fn skipped(variable: &str) {
+    let name = std::thread::current().name().unwrap_or("a test").to_string();
+    let _ = writeln!(std::io::stderr(), "SKIPPED {name}: {variable} is not set");
+}
+
 /// Runs a test on a new, empty database. Without TEST_DATABASE_URL it says so and passes.
 pub async fn with_db<F: Future<Output = ()>>(test: impl FnOnce(Db) -> F) {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
-        eprintln!("SKIPPED: set TEST_DATABASE_URL to run against a real Postgres");
+        skipped("TEST_DATABASE_URL");
         return;
     };
     let server = PgConnectOptions::from_str(&url).unwrap();

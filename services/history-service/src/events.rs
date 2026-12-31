@@ -251,6 +251,8 @@ mod tests {
     fn refuses_a_time_more_than_five_minutes_ahead() {
         assert!(parse(SLOT_UPDATED, &slot(json!({ "timestamp": "2027-01-01T12:05:00Z" }))).is_ok());
         assert_eq!(parse(SLOT_UPDATED, &slot(json!({ "timestamp": "2027-01-01T12:05:01Z" }))).unwrap_err(), Refused::Time);
+        let endless = format!("2027-01-01T11:00:00.{}Z", "1".repeat(30));
+        assert_eq!(parse(SLOT_UPDATED, &slot(json!({ "timestamp": endless }))).unwrap_err(), Refused::Time);
     }
 
     #[test]
