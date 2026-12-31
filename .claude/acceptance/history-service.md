@@ -25,7 +25,8 @@ Times are UTC. "Session" = one row of `parking_sessions`.
 ## Plates (vehicle.verified.v1)
 
 11. The plate is stored for (camera, track); a later verification of the same (camera, track) replaces it, an older one does not.
-12. Verified after occupied: the plate and registered flag are set on that vehicle's open session.
+12. Verified after occupied: the plate and registered flag are set on that vehicle's open session, if read at most
+    `PLATE_WINDOW_SEC` after that camera and track were announced in the slot.
 13. Verified before occupied: when the session opens, it takes the stored plate if it was seen at most
     `PLATE_WINDOW_SEC` (default 600) before entry. An older mapping is not used: track ids restart.
 14. A session never verified shows plate unknown and registered unknown (null), not "unregistered".
