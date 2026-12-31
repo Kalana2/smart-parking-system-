@@ -8,7 +8,7 @@ repos:
     hooks:
       - id: check-json
         # shortcut: the empty package.json of services not built yet; drop each one when its service is written.
-        exclude: ^(frontend|services/api-gateway|services/history-service)/package\.json$
+        exclude: ^(frontend|services/api-gateway)/package\.json$
       - id: check-yaml
         args: [--allow-multiple-documents]
       - id: check-merge-conflict
@@ -47,6 +47,20 @@ repos:
         language: system
         entry: npm --prefix services/verification-service run lint --silent
         files: ^services/verification-service/.*\.js$
+        pass_filenames: false
+
+      - id: cargo-fmt
+        name: cargo fmt (history-service)
+        language: system
+        entry: cargo fmt --manifest-path services/history-service/Cargo.toml --check
+        files: ^services/history-service/.*\.(rs|toml)$
+        pass_filenames: false
+
+      - id: cargo-clippy
+        name: cargo clippy (history-service)
+        language: system
+        entry: cargo clippy --manifest-path services/history-service/Cargo.toml --all-targets --locked --quiet -- -D warnings
+        files: ^services/history-service/.*\.(rs|toml|lock|sql)$
         pass_filenames: false
 
       - id: hadolint

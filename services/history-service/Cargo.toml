@@ -1,0 +1,30 @@
+[package]
+name = "history-service"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+futures-util = { version = "0.3.34", default-features = false } # reads lapin's stream of deliveries
+jsonschema = { version = "0.68.0", default-features = false } # no HTTP or file lookups for $ref
+lapin = { version = "4.13.1", default-features = false, features = ["tokio"] } # no TLS: the broker is on the compose network
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "time", "uuid"] }
+thiserror = "2.0.28"
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
+tokio = { version = "1.55.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "json"] }
+uuid = { version = "1.30.1", features = ["serde", "v5"] }
+
+[dev-dependencies]
+tokio = { version = "1.55.1", features = ["test-util"] }
+uuid = { version = "1.30.1", features = ["v4"] }
+
+[profile.dev]
+debug = 0 # keeps target/ small; set to 1 for a debugger
+
+[profile.release]
+strip = true

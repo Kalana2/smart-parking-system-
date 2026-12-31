@@ -1,7 +1,7 @@
 PYTHON ?= .venv/bin/python
-NODE_SERVICES = verification-service history-service aggregator-service api-gateway
+NODE_SERVICES = verification-service aggregator-service api-gateway
 
-.PHONY: up down logs seed test-py test-node docs
+.PHONY: up down logs seed test-py test-node test-rust docs
 
 up:
 	docker compose up --build -d
@@ -23,6 +23,10 @@ test-py:
 test-node:
 	@set -e; for s in $(NODE_SERVICES); do \
 		[ -s services/$$s/package.json ] || continue; npm --prefix services/$$s test; done
+
+# The tests that need Postgres and RabbitMQ say SKIPPED unless TEST_DATABASE_URL and TEST_AMQP_URL are set (see the service's README).
+test-rust:
+	cd services/history-service && cargo test
 
 # The technical guide: built twice (for the contents page) in docs/build/ (git-ignored), then the PDF is copied to docs/.
 docs:

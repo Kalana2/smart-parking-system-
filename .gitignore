@@ -23,3 +23,6 @@ services/slot-service/data/*.json
 # Node
 node_modules/
 docs/build/
+
+# Rust
+target/
