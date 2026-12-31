@@ -136,7 +136,7 @@ Web Dashboard (React + WebSocket)
 | 6   | **Verification Service** | 3001 | Validates detected plates against registered vehicle database (Express + pg)           |
 | 7   | **Parking Aggregator**   | 3002 | Central brain — combines all service data into one live parking state (Express, in memory) |
 | 8   | **History Service**      | 3003 | Parking sessions, entries, exits and alerts over time, in PostgreSQL (**Rust**: axum, lapin, sqlx) |
-| 9   | **API Gateway**          | 5000 | Single entry point with JWT auth, rate limiting, and route proxying (NestJS)           |
+| 9   | **API Gateway**          | 5000 | Single entry point with JWT auth, rate limiting, and route proxying (**Rust**: axum, hyper) |
 
 ### Frontend
 
@@ -266,13 +266,14 @@ smart-parking-system/
 │   │   ├── Dockerfile
 │   │   └── Cargo.toml
 │   │
-│   └── api-gateway/                       # Node.js — NestJS, JWT
+│   └── api-gateway/                       # Rust — axum, JWT
 │       ├── src/
-│       │   ├── index.js
-│       │   ├── middleware/auth.js
-│       │   └── routes/proxy.js
+│       │   ├── http.rs                    # The routes
+│       │   ├── auth.rs                    # Logins and tokens
+│       │   └── proxy.rs
+│       ├── tests/
 │       ├── Dockerfile
-│       └── package.json
+│       └── Cargo.toml
 │
 ├── frontend/                              # React.js Dashboard
 │   ├── public/
@@ -559,7 +560,15 @@ Camera → Detection Service (vehicle.detected)
 
 ## 🔌 API Endpoints
 
-### Vehicle Management (via API Gateway → Verification Service)
+All of them need a login. How to make an account, sign in and send the token is in
+[the gateway's README](services/api-gateway/README.md).
+
+| Method | Endpoint          | Description                       |
+| ------ | ----------------- | --------------------------------- |
+| `POST` | `/api/auth/login` | Sign in; gives a token for an hour |
+| `GET`  | `/api/auth/me`    | Who is signed in                  |
+
+### Vehicle Management (admins only, via API Gateway → Verification Service)
 
 | Method   | Endpoint               | Description                  |
 | -------- | ---------------------- | ---------------------------- |
@@ -575,17 +584,17 @@ Camera → Detection Service (vehicle.detected)
 | ------ | ------------------------ | ------------------------------ |
 | `GET`  | `/api/parking/status`    | Get real-time parking overview |
 | `GET`  | `/api/parking/slots`     | Get all slot statuses          |
-| `GET`  | `/api/parking/available` | Get available slots count      |
-| `WS`   | `/ws/parking`            | WebSocket for live updates     |
+| `GET`  | `/api/parking/gaps`      | Get free gaps between cars     |
+| `GET`  | `/api/parking/alerts`    | Get recent alerts              |
 
 ### History (via API Gateway → History Service)
 
-The gateway is not built yet. Until then the service answers on `http://localhost:3003` only, with its own paths: see
-[its README](services/history-service/README.md).
+The filters and paging are those of [the history service](services/history-service/README.md).
 
 | Method | Endpoint                      | Description                   |
 | ------ | ----------------------------- | ----------------------------- |
 | `GET`  | `/api/history/sessions`       | Get parking session history   |
+| `GET`  | `/api/history/sessions/active` | Get the cars parked now      |
 | `GET`  | `/api/history/alerts`         | Get crash/unauthorized alerts |
 | `GET`  | `/api/history/vehicle/:plate` | Get history for a vehicle     |
 
@@ -603,7 +612,7 @@ PostgreSQL. The full definitions are in [`infra/docker/postgres/init.sql`](infra
 | `parking_sessions` | History Service | One row per stay: slot, camera, track, plate if read, entry and exit. At most one open stay per slot |
 | `track_plates` | History Service | The latest plate of each tracked vehicle, for a few minutes, until it reaches its slot |
 | `alerts` | History Service | Crashes and unregistered parking |
-| `users` | API Gateway (planned) | Login accounts |
+| `users` | API Gateway | Login accounts: email, argon2id hash, role |
 
 The History Service creates and upgrades its own tables at start ([`services/history-service/migrations`](services/history-service/migrations)).
 
@@ -760,7 +769,7 @@ curl "http://localhost:5000/api/history/vehicle/ABC-1234" \
 - [x] Vehicle verification service
 - [x] Parking aggregator
 - [x] History service (Rust)
-- [ ] API Gateway with JWT auth
+- [x] API Gateway with JWT auth
 - [ ] React dashboard (Admin + User)
 - [ ] Docker Compose orchestration
 - [ ] Unit & integration tests
