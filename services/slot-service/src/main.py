@@ -75,8 +75,13 @@ def create_app(config, publisher, start_consumer=True):
 	state = AppState()
 	outbox = Outbox(path=config.outbox_path)
 	manager = SlotManager(
-		config.map_path, config.camera_timeout_sec, config.confirm_frames, config.smooth_frames, config.max_m_per_px,
-		config.state_path, outbox,
+		config.map_path,
+		config.camera_timeout_sec,
+		config.confirm_frames,
+		config.smooth_frames,
+		config.max_m_per_px,
+		config.state_path,
+		outbox,
 	)
 	learner = SlotLearner(config.learner_path, config.park_min_sec, config.vacancy_sec, config.min_visits)
 	app.state.manager, app.state.learner, app.state.outbox = manager, learner, outbox
@@ -99,7 +104,9 @@ def create_app(config, publisher, start_consumer=True):
 			consumer = Consumer(config, manager, publisher, learner, outbox)
 			threading.Thread(target=_consumer_loop, args=(state, consumer), daemon=True).start()
 			threading.Thread(
-				target=_flush_loop, args=(state, outbox, publisher, manager, config.snapshot_interval_sec), daemon=True,
+				target=_flush_loop,
+				args=(state, outbox, publisher, manager, config.snapshot_interval_sec),
+				daemon=True,
 			).start()
 
 	@app.on_event("shutdown")
@@ -129,17 +136,22 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			return lot()
 		except ValueError as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 
 	@app.put("/api/map/cameras/{camera_id}")
 	def put_camera(camera_id: str, data: dict):
 		try:
 			return manager.set_camera(
-				camera_id, data["image_points"], data["map_points"], data.get("ground_point", "bottom"),
-				data.get("image_width", 0), data.get("image_height", 0), data.get("distortion"),
+				camera_id,
+				data["image_points"],
+				data["map_points"],
+				data.get("ground_point", "bottom"),
+				data.get("image_width", 0),
+				data.get("image_height", 0),
+				data.get("distortion"),
 			)
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 
 	@app.delete("/api/map/cameras/{camera_id}")
 	def delete_camera(camera_id: str):
@@ -151,7 +163,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			manager.set_slots(data["slots"])
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		return lot()
 
 	@app.get("/api/map/live")
@@ -162,7 +174,10 @@ def create_app(config, publisher, start_consumer=True):
 	def suggestions():
 		now = time.time()
 		existing = {s["slot_id"]: Polygon(s["polygon"]) for s in manager.get_map()["slots"]}
-		return {"suggestions": learner.suggestions(existing, now), "unused_slots": learner.unused(list(existing), now, [x["slot_id"] for x in manager.get_states() if x["status"] == "occupied"])}
+		return {
+			"suggestions": learner.suggestions(existing, now),
+			"unused_slots": learner.unused(list(existing), now, [x["slot_id"] for x in manager.get_states() if x["status"] == "occupied"]),
+		}
 
 	@app.post("/api/map/suggestions/{suggestion_id}/accept")
 	def accept(suggestion_id: str, data: dict):
@@ -173,7 +188,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			manager.add_slot({"slot_id": data["slot_id"], "label": data.get("label", ""), "polygon": data.get("polygon", found["polygon"])})
 		except INPUT_ERRORS as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		return lot()
 
 	@app.post("/api/map/suggestions/{suggestion_id}/reject")
@@ -206,7 +221,7 @@ def create_app(config, publisher, start_consumer=True):
 		try:
 			bounds = map_bounds(current)
 		except ValueError as exc:
-			raise invalid(exc)
+			raise invalid(exc) from exc
 		layers = []
 		for entry in current["cameras"]:
 			jpeg = fetch_picture(entry["camera_id"])  # outside any lock; a dead camera just leaves a blank patch

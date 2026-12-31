@@ -309,8 +309,7 @@ smart-parking-system/
 │   │   └── redis/redis.conf
 │   ├── nginx/nginx.conf
 │   └── scripts/
-│       ├── seed-db.sh
-│       └── wait-for-it.sh
+│       └── seed-db.sh
 │
 ├── docs/                                  # Documentation
 │   ├── Smart_Parking_System_Report.tex

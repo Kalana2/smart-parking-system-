@@ -127,7 +127,11 @@ class SlotManager:
 		"""Best effort: losing this only means a restart cannot free a slot whose car left meanwhile."""
 		if not self._state_path:
 			return
-		held = {i: {"track_id": s["track_id"], "camera_id": s["camera_id"], "updated": s["updated"]} for i, s in self._states.items() if s["status"] == "occupied"}
+		held = {
+			i: {"track_id": s["track_id"], "camera_id": s["camera_id"], "updated": s["updated"]}
+			for i, s in self._states.items()
+			if s["status"] == "occupied"
+		}
 		try:
 			directory = os.path.dirname(os.path.abspath(self._state_path))
 			with tempfile.NamedTemporaryFile("w", dir=directory, delete=False, encoding="utf-8", suffix=".tmp") as handle:
@@ -142,8 +146,12 @@ class SlotManager:
 		raw = {
 			"cameras": [
 				{
-					"camera_id": c.camera_id, "image_points": c.image_points, "map_points": c.map_points,
-					"ground_point": c.ground_point, "image_width": c.image_width, "image_height": c.image_height,
+					"camera_id": c.camera_id,
+					"image_points": c.image_points,
+					"map_points": c.map_points,
+					"ground_point": c.ground_point,
+					"image_width": c.image_width,
+					"image_height": c.image_height,
 					"distortion": c.distortion,  # unrounded: a rounded value could fail the check on reload
 				}
 				for c in cameras.values()
@@ -252,7 +260,9 @@ class SlotManager:
 
 	def _occupy(self, slot_id, state, camera_id, track_id, now):
 		_iso(now)  # a time no event can carry raises here, before the slot changes without being announced
-		state.update(status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0, absent_since=0, switch=None)
+		state.update(
+			status="occupied", track_id=track_id, camera_id=camera_id, updated=now, streaks={}, absent=0, absent_since=0, switch=None
+		)
 		return self._event(slot_id, state, "occupied", now)
 
 	def process_vehicles(self, vehicles, camera_id, now=None):
@@ -342,7 +352,8 @@ class SlotManager:
 		with self._lock:
 			dots = self._seen.get(camera_id, {}).get("vehicles", [])
 			return [
-				(d["x"], d["y"], f"{camera_id}:{d['track_id']}") for d in dots
+				(d["x"], d["y"], f"{camera_id}:{d['track_id']}")
+				for d in dots
 				if not any(shape.covers(Point(d["x"], d["y"])) for shape in self._shapes.values())
 			]
 
@@ -398,11 +409,13 @@ class SlotManager:
 			cameras, vehicles = [], []
 			for camera_id in self._cameras:
 				seen = self._seen.get(camera_id)
-				cameras.append({
-					"camera_id": camera_id,
-					"active": not self._stale(camera_id, now),
-					"age_sec": None if seen is None else round(now - seen["at"], 1),
-				})
+				cameras.append(
+					{
+						"camera_id": camera_id,
+						"active": not self._stale(camera_id, now),
+						"age_sec": None if seen is None else round(now - seen["at"], 1),
+					}
+				)
 				if seen is None or self._stale(camera_id, now):
 					continue
 				for dot in seen["vehicles"]:

@@ -3,7 +3,6 @@ import random
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 import pytest
 
@@ -13,7 +12,8 @@ sys.path.append(str(SRC_DIR))
 sys.path.append(str(Path(__file__).resolve().parent))
 
 from mapping import CameraMap
-from scene import GRID, HEIGHT, WIDTH, make, to_pixel
+from scene import GRID, make, to_pixel
+
 
 def test_projection_is_exact_for_exact_clicks():
 	camera = make()
@@ -71,7 +71,10 @@ def test_lens_bend_is_found_and_corrected():
 	probes = [[rng.uniform(1, 9), rng.uniform(1, 14)] for _ in range(30)]
 	bent = make(k1=-0.12)  # distortion fitted from the points
 	flat = make(k1=-0.12, distortion=0.0)  # the same clicks, bend ignored
-	worst = lambda camera: max(math.dist(camera.project(*to_pixel(p, -0.12)), p) for p in probes)
+
+	def worst(camera):
+		return max(math.dist(camera.project(*to_pixel(p, -0.12)), p) for p in probes)
+
 	assert bent.distortion == pytest.approx(-0.12, abs=0.02)
 	assert worst(bent) < 0.05
 	assert worst(flat) > 3 * worst(bent)
@@ -102,7 +105,7 @@ def test_project_many_agrees_with_project():
 	pixels = np.array([to_pixel(p) for p in GRID[:4]])
 	mapped, valid = camera.project_many(pixels)
 	assert valid.all()
-	for pixel, point in zip(pixels, mapped):
+	for pixel, point in zip(pixels, mapped, strict=True):
 		assert tuple(point) == pytest.approx(camera.project(*pixel))
 
 
@@ -119,7 +122,7 @@ def test_ground_to_pixel_is_the_inverse_of_pixel_to_ground():
 	ground = np.array([[1.5, 3.0], [5.0, 8.0], [9.0, 13.5]])
 	pixels, in_front = camera.source_pixels(ground)
 	assert in_front.all()
-	for p, g in zip(pixels, ground):
+	for p, g in zip(pixels, ground, strict=True):
 		assert p == pytest.approx(to_pixel(g, -0.12), abs=0.3)
 		assert camera.project(*p) == pytest.approx(g, abs=0.02)
 
@@ -143,7 +146,12 @@ def test_picture_size_must_make_sense():
 def test_the_stored_lens_value_is_not_rounded_so_a_saved_calibration_reloads():
 	camera = make(k1=0.15)
 	assert camera.to_dict()["distortion"] == camera.distortion
-	again = CameraMap(**{k: camera.to_dict()[k] for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")})
+	again = CameraMap(
+		**{
+			k: camera.to_dict()[k]
+			for k in ("camera_id", "image_points", "map_points", "ground_point", "image_width", "image_height", "distortion")
+		}
+	)
 	assert again.error_m == pytest.approx(camera.error_m, abs=1e-9)
 
 

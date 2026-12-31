@@ -19,6 +19,11 @@ export PYTHONPATH=/app/src
 exec python -m uvicorn --factory src.main:build_app --host 0.0.0.0 --port ${PORT:-8002}
 EOF
 
+# Not root. uid 1000 so files written to bind mounts (slot-service data/) belong to the usual host user;
+# a home for model caches (EasyOCR, Ultralytics).
+RUN useradd --create-home --uid 1000 app
+USER app
+
 EXPOSE 8002
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

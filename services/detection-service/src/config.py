@@ -79,8 +79,6 @@ def load_config():
 		camera_retry_max=_get_int("CAMERA_RETRY_MAX", "5", minimum=0),
 		camera_retry_base_sec=_get_float("CAMERA_RETRY_BASE_SEC", "1.0", minimum=0.1),
 		camera_loop=os.getenv("CAMERA_LOOP", "true").lower() == "true",
-		event_schema_path=os.getenv(
-			"EVENT_SCHEMA_PATH", "/app/shared/events/vehicle.detected.v1.json"
-		),
+		event_schema_path=os.getenv("EVENT_SCHEMA_PATH", "/app/shared/events/vehicle.detected.v1.json"),
 		preview_fps=_get_int("PREVIEW_FPS", "8", minimum=1),
 	)

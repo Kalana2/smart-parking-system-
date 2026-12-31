@@ -22,9 +22,7 @@ class Publisher:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,
@@ -85,8 +83,6 @@ class Publisher:
 			except Exception as exc:
 				attempt += 1
 				if attempt > retries:
-					raise RuntimeError(
-						"RabbitMQ publish failed after retries"
-					) from exc
+					raise RuntimeError("RabbitMQ publish failed after retries") from exc
 				delay = self.config.rabbitmq_retry_base_sec * (2 ** (attempt - 1))
 				time.sleep(delay)

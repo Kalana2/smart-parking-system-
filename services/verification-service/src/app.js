@@ -15,7 +15,8 @@ const hostName = (header) => {
 function createApp({
   vehicles, ready, log = defaultLog, allowedHosts = ['localhost', '127.0.0.1', '[::1]', 'verification-service'],
 }) {
-  const app = express();
+  // CSRF needs credentials the browser sends by itself; no cookies or other ambient credentials, and bodies must be application/json, which a cross-site form cannot send.
+  const app = express(); // nosemgrep: javascript.express.security.audit.express-check-csurf-middleware-usage.express-check-csurf-middleware-usage
   app.disable('x-powered-by');
   app.get('/healthz', (req, res) => res.json({ status: 'ok' })); // before the Host check: the container's own health check must always get through
   app.use((req, res, next) => (allowedHosts.includes(hostName(req.headers.host))

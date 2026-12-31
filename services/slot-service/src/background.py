@@ -60,9 +60,7 @@ def render_background(layers, bounds, px_per_m, max_m_per_px=None):
 	for camera, picture in layers:
 		pixels, in_front = camera.source_pixels(ground)
 		columns, rows = pixels[:, 0], pixels[:, 1]
-		mask = (
-			in_front & (columns >= 0) & (columns <= picture.shape[1] - 1) & (rows >= 0) & (rows <= picture.shape[0] - 1)
-		).reshape(shape)
+		mask = (in_front & (columns >= 0) & (columns <= picture.shape[1] - 1) & (rows >= 0) & (rows <= picture.shape[0] - 1)).reshape(shape)
 		warped = cv2.remap(picture, columns.reshape(shape).astype(np.float32), rows.reshape(shape).astype(np.float32), cv2.INTER_LINEAR)
 		canvas[mask] = warped[mask]
 		if max_m_per_px is not None:

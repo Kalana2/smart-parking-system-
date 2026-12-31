@@ -49,9 +49,7 @@ def _require_model():
 def find_car_templates(model, count, min_conf=0.6, sample_every=15):
 	cap = cv2.VideoCapture(str(SAMPLE_VIDEO))
 	if not cap.isOpened():
-		sys.exit(
-			f"cannot open {SAMPLE_VIDEO}; run scripts/download-sample-video.sh first"
-		)
+		sys.exit(f"cannot open {SAMPLE_VIDEO}; run scripts/download-sample-video.sh first")
 
 	templates = []
 	frame_index = 0
@@ -117,12 +115,7 @@ def find_background(model, max_cars=4):
 		frame_index += 1
 
 		results = model.predict(frame, verbose=False)[0]
-		ncars = sum(
-			1
-			for box in results.boxes
-			if float(box.conf) > 0.4
-			and results.names[int(box.cls)] in ("car", "truck")
-		)
+		ncars = sum(1 for box in results.boxes if float(box.conf) > 0.4 and results.names[int(box.cls)] in ("car", "truck"))
 		if ncars <= max_cars:
 			best = frame
 			break
@@ -144,9 +137,7 @@ def draw_plate(frame, x1, y1, x2, y2, text):
 	(text_w, text_h), _ = cv2.getTextSize(text, font, scale, thickness)
 	tx = x1 + ((x2 - x1) - text_w) // 2
 	ty = y1 + ((y2 - y1) + text_h) // 2
-	cv2.putText(
-		frame, text, (tx, ty), font, scale, (250, 250, 250), thickness, cv2.LINE_AA
-	)
+	cv2.putText(frame, text, (tx, ty), font, scale, (250, 250, 250), thickness, cv2.LINE_AA)
 
 
 class Car:
@@ -160,9 +151,7 @@ class Car:
 		scale = target_width / tw
 		self.width = int(tw * scale)
 		self.height = int(th * scale)
-		self.image = cv2.resize(
-			template, (self.width, self.height), interpolation=cv2.INTER_CUBIC
-		)
+		self.image = cv2.resize(template, (self.width, self.height), interpolation=cv2.INTER_CUBIC)
 		self.x = rng.randint(0, FRAME_WIDTH - self.width)
 
 	def draw(self, frame):
@@ -173,7 +162,9 @@ class Car:
 			frame,
 			(int(self.x + self.width / 2), y + self.height + 6),
 			(int(self.width * 0.75), int(self.height * 0.06)),
-			0, 0, 360,
+			0,
+			0,
+			360,
 			(40, 46, 52),
 			-1,
 		)
@@ -213,9 +204,7 @@ def build_frame(cars, background=None):
 	else:
 		frame = np.zeros((FRAME_HEIGHT, FRAME_WIDTH, 3), dtype=np.uint8)
 		frame[:] = (108, 118, 128)  # sky
-		cv2.rectangle(
-			frame, (0, GROUND_Y), (FRAME_WIDTH, FRAME_HEIGHT), (78, 88, 98), -1
-		)
+		cv2.rectangle(frame, (0, GROUND_Y), (FRAME_WIDTH, FRAME_HEIGHT), (78, 88, 98), -1)
 
 		for lane_x in (160, 320, 480):
 			cv2.line(
@@ -262,9 +251,7 @@ def main():
 			lane_y = rng.randint(350, 420)
 			target_width = rng.randint(100, 140)
 		speed = rng.choice([0.8, 1.0, 1.4, 1.8])
-		cars.append(
-			Car(primary, PLATES[i % len(PLATES)], lane_y, target_width, speed, rng)
-		)
+		cars.append(Car(primary, PLATES[i % len(PLATES)], lane_y, target_width, speed, rng))
 
 	out_path = Path(args.out)
 	out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -282,10 +269,7 @@ def main():
 		writer.write(build_frame(cars, background))
 
 	writer.release()
-	print(
-		f"wrote {out_path} ({total_frames} frames @ {args.fps}fps, "
-		f"background={'real' if background is not None else 'synthetic'})"
-	)
+	print(f"wrote {out_path} ({total_frames} frames @ {args.fps}fps, background={'real' if background is not None else 'synthetic'})")
 
 
 if __name__ == "__main__":

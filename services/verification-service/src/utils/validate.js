@@ -36,6 +36,7 @@ function parseVehicle(body, { update = false } = {}) {
       problems.push('owner_name must be text or null');
     } else {
       const trimmed = owner.trim();
+      // eslint-disable-next-line no-control-regex -- control characters are what this refuses
       if (trimmed.length < 1 || trimmed.length > MAX_OWNER || /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(trimmed)) {
         problems.push(`owner_name must be 1-${MAX_OWNER} characters without control characters (use null for none)`);
       }

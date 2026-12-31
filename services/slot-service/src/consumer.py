@@ -32,9 +32,7 @@ class Consumer:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,
@@ -52,12 +50,8 @@ class Consumer:
 		result = self.channel.queue_declare(queue="", exclusive=True)
 		queue_name = result.method.queue
 		for key in self.validators:
-			self.channel.queue_bind(
-				exchange=self.config.rabbitmq_exchange, queue=queue_name, routing_key=key
-			)
-		self.channel.basic_consume(
-			queue=queue_name, on_message_callback=self._callback, auto_ack=True
-		)
+			self.channel.queue_bind(exchange=self.config.rabbitmq_exchange, queue=queue_name, routing_key=key)
+		self.channel.basic_consume(queue=queue_name, on_message_callback=self._callback, auto_ack=True)
 
 	def close(self):
 		self._should_stop = True

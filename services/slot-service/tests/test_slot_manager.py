@@ -18,9 +18,15 @@ from slot_manager import SlotManager
 SLOT_A = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": ""}
 SLOT_B = {"slot_id": "B1", "polygon": [[20, 0], [30, 0], [30, 10], [20, 10]], "label": ""}
 # Identity-like calibration: one pixel is one decimetre, so pixel (50, 50) is map point (5, 5).
-CAMERA_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]}
+CAMERA_POINTS = {
+	"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]],
+	"map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]],
+}
 # The same ground seen shifted: pixel (50, 50) is map point (25, 5), inside slot B1.
-CAMERA_B_POINTS = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[20, 0], [30, 0], [30, 10], [20, 10], [26, 3], [23, 7]]}
+CAMERA_B_POINTS = {
+	"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]],
+	"map_points": [[20, 0], [30, 0], [30, 10], [20, 10], [26, 3], [23, 7]],
+}
 SCHEMA = Path(__file__).resolve().parents[3] / "shared/events/slot.updated.v1.json"
 
 
@@ -221,8 +227,13 @@ def test_detections_where_one_pixel_means_too_much_ground_are_ignored(tmp_path):
 	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, max_m_per_px=0.09)
 	camera = scene_camera()
 	manager.set_camera("cam", camera.image_points, camera.map_points, image_width=640, image_height=360)
-	manager.set_slots([{"slot_id": "NEAR", "polygon": [[3, 0], [7, 0], [7, 2], [3, 2]]},
-		{"slot_id": "FAR", "polygon": [[3, 13], [7, 13], [7, 15], [3, 15]]}], now=0)
+	manager.set_slots(
+		[
+			{"slot_id": "NEAR", "polygon": [[3, 0], [7, 0], [7, 2], [3, 2]]},
+			{"slot_id": "FAR", "polygon": [[3, 13], [7, 13], [7, 15], [3, 15]]},
+		],
+		now=0,
+	)
 
 	def vehicle(ground, track_id):
 		px, py = to_pixel(ground)
@@ -416,10 +427,15 @@ def test_unsent_events_and_occupancy_survive_a_restart_together(tmp_path):
 def test_nonsense_in_the_state_file_is_ignored_slot_by_slot(tmp_path):
 	import json as _json
 
-	(tmp_path / "state.json").write_text(_json.dumps({
-		"A1": {"track_id": -1, "camera_id": "cam_a", "updated": 5},
-		"B1": {"track_id": 3, "camera_id": "cam_b", "updated": float("nan")},
-	}), encoding="utf-8")
+	(tmp_path / "state.json").write_text(
+		_json.dumps(
+			{
+				"A1": {"track_id": -1, "camera_id": "cam_a", "updated": 5},
+				"B1": {"track_id": 3, "camera_id": "cam_b", "updated": float("nan")},
+			}
+		),
+		encoding="utf-8",
+	)
 	manager = SlotManager(str(tmp_path / "map.json"), camera_timeout_sec=10, state_path=str(tmp_path / "state.json"))
 	manager.set_camera("cam_a", **CAMERA_POINTS)
 	manager.set_slots([SLOT_A, SLOT_B], now=0)

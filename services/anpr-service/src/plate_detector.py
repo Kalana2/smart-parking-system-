@@ -52,10 +52,7 @@ class PlateDetector:
 			vx1, vy1, vx2, vy2 = vehicle_bbox
 			cx = (x1 + x2) / 2
 			cy = (y1 + y2) / 2
-			inside = (
-				vx1 <= cx <= vx2
-				and vy1 <= cy <= vy2
-			)
+			inside = vx1 <= cx <= vx2 and vy1 <= cy <= vy2
 			if not inside:
 				continue
 			area = (x2 - x1) * (y2 - y1)

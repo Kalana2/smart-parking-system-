@@ -89,8 +89,14 @@ def _fit_distortion(image, ground, centre, half_diagonal):
 
 class CameraMap:
 	def __init__(
-		self, camera_id, image_points, map_points, ground_point="bottom",
-		image_width=0, image_height=0, distortion=None,
+		self,
+		camera_id,
+		image_points,
+		map_points,
+		ground_point="bottom",
+		image_width=0,
+		image_height=0,
+		distortion=None,
 	):
 		if ground_point not in GROUND_POINTS:
 			raise ValueError(f"ground_point must be one of {GROUND_POINTS}")

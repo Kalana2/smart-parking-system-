@@ -68,12 +68,8 @@ def load_config():
 		rabbitmq_publish_key=os.getenv("RABBITMQ_PUBLISH_KEY", "dynamic.slot.detected.v1"),
 		rabbitmq_retry_max=_get_int("RABBITMQ_RETRY_MAX", "5", minimum=0),
 		rabbitmq_retry_base_sec=_get_float("RABBITMQ_RETRY_BASE_SEC", "1.0", minimum=0.1),
-		consume_schema_path=_get_env(
-			"EVENT_SCHEMA_CONSUME_PATH", "/app/shared/events/vehicle.detected.v1.json"
-		),
-		publish_schema_path=_get_env(
-			"EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/dynamic.slot.detected.v1.json"
-		),
+		consume_schema_path=_get_env("EVENT_SCHEMA_CONSUME_PATH", "/app/shared/events/vehicle.detected.v1.json"),
+		publish_schema_path=_get_env("EVENT_SCHEMA_PUBLISH_PATH", "/app/shared/events/dynamic.slot.detected.v1.json"),
 		stable_sec=_get_float("STABLE_SEC", "5", minimum=0),
 		missing_sec=_get_float("MISSING_SEC", "2", minimum=0.1),
 		match_tolerance_px=_get_float("MATCH_TOLERANCE_PX", "30", minimum=0),

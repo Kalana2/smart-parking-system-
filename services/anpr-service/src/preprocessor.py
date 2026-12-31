@@ -1,5 +1,4 @@
 import cv2
-import numpy as np
 
 
 def clamp_bbox(bbox, frame_width, frame_height):

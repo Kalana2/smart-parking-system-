@@ -17,8 +17,15 @@ def config():
 	return SimpleNamespace(
 		consume_schema_path=str(SCHEMAS / "vehicle.detected.v1.json"),
 		publish_schema_path=str(SCHEMAS / "crash.detected.v1.json"),
-		min_moving_px_s=30, sudden_stop_min_speed_px_s=100, velocity_drop_ratio=0.7, window_sec=0.5,
-		heading_change_deg=60, iou_threshold=0.5, cooldown_sec=10, stale_sec=5, max_jump_px_s=3000,
+		min_moving_px_s=30,
+		sudden_stop_min_speed_px_s=100,
+		velocity_drop_ratio=0.7,
+		window_sec=0.5,
+		heading_change_deg=60,
+		iou_threshold=0.5,
+		cooldown_sec=10,
+		stale_sec=5,
+		max_jump_px_s=3000,
 	)
 
 
@@ -37,10 +44,17 @@ class FakePublisher(Publisher):
 
 def frame(i, vehicles, camera="cam_01"):
 	stamp = (T0 + timedelta(seconds=i * 0.1)).isoformat().replace("+00:00", "Z")
-	return json.dumps({
-		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818", "timestamp": stamp, "frame_id": i, "camera_id": camera,
-		"vehicles": [{"track_id": t, "class": "car", "bbox": [x - 50, y - 30, x + 50, y + 30], "confidence": 0.9} for t, x, y in vehicles],
-	}).encode()
+	return json.dumps(
+		{
+			"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
+			"timestamp": stamp,
+			"frame_id": i,
+			"camera_id": camera,
+			"vehicles": [
+				{"track_id": t, "class": "car", "bbox": [x - 50, y - 30, x + 50, y + 30], "confidence": 0.9} for t, x, y in vehicles
+			],
+		}
+	).encode()
 
 
 def crash_frames():

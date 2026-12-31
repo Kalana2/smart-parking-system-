@@ -5,12 +5,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-SCHEMA_PATH = (
-	Path(__file__).resolve().parents[3]
-	/ "shared"
-	/ "events"
-	/ "plate.detected.v1.json"
-)
+SCHEMA_PATH = Path(__file__).resolve().parents[3] / "shared" / "events" / "plate.detected.v1.json"
 
 
 @pytest.fixture(scope="module")

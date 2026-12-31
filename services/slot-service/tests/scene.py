@@ -1,4 +1,5 @@
 """A synthetic camera with known geometry, shared by the mapping and background tests."""
+
 import math
 import sys
 from pathlib import Path

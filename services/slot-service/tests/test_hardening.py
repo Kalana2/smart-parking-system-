@@ -1,7 +1,7 @@
 """Defences against forged frames and damaged data files (security review, 2026-12-29)."""
+
 import json
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,10 +21,15 @@ from test_slot_manager import SLOT_A, car, make_manager
 
 
 def frame(timestamp, vehicles=CAR):
-	return json.dumps({
-		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818", "timestamp": timestamp, "frame_id": 1,
-		"camera_id": "cam", "vehicles": vehicles,
-	}).encode()
+	return json.dumps(
+		{
+			"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
+			"timestamp": timestamp,
+			"frame_id": 1,
+			"camera_id": "cam",
+			"vehicles": vehicles,
+		}
+	).encode()
 
 
 def iso(seconds_from_now):
@@ -56,7 +61,14 @@ def test_a_change_that_cannot_be_announced_leaves_the_slot_as_it_was(tmp_path):
 
 
 def test_a_map_file_with_too_many_slots_is_refused(tmp_path):
-	slots = [{"slot_id": f"S{i}", "polygon": [[i % 25 * 3, i // 25 * 3], [i % 25 * 3 + 2, i // 25 * 3], [i % 25 * 3 + 2, i // 25 * 3 + 2]], "label": ""} for i in range(MAX_SLOTS + 1)]
+	slots = [
+		{
+			"slot_id": f"S{i}",
+			"polygon": [[i % 25 * 3, i // 25 * 3], [i % 25 * 3 + 2, i // 25 * 3], [i % 25 * 3 + 2, i // 25 * 3 + 2]],
+			"label": "",
+		}
+		for i in range(MAX_SLOTS + 1)
+	]
 	path = tmp_path / "map.json"
 	path.write_text(json.dumps({"cameras": [], "slots": slots}))
 	with pytest.raises(ValueError, match="at most"):
@@ -85,15 +97,19 @@ class Channel:
 
 def test_a_snapshot_is_tried_once_and_never_holds_the_lock_through_retries(tmp_path, monkeypatch):
 	config = SimpleNamespace(
-		publish_schema_path=str(SCHEMAS / "slot.updated.v1.json"), snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"),
-		rabbitmq_exchange="events", rabbitmq_publish_key="slot.updated.v1", rabbitmq_snapshot_key="slot.snapshot.v1",
-		rabbitmq_retry_max=5, rabbitmq_retry_base_sec=1.0,
+		publish_schema_path=str(SCHEMAS / "slot.updated.v1.json"),
+		snapshot_schema_path=str(SCHEMAS / "slot.snapshot.v1.json"),
+		rabbitmq_exchange="events",
+		rabbitmq_publish_key="slot.updated.v1",
+		rabbitmq_snapshot_key="slot.snapshot.v1",
+		rabbitmq_retry_max=5,
+		rabbitmq_retry_base_sec=1.0,
 	)
 	publisher = Publisher(config)
 	publisher.connection, publisher.channel = SimpleNamespace(is_closed=False), Channel()
 	slept = []
 	monkeypatch.setattr("publisher.time.sleep", slept.append)
-	with pytest.raises(Exception):
+	with pytest.raises(RuntimeError):
 		publisher.publish_snapshot(make_manager(tmp_path, slots=[SLOT_A]).snapshot(now=1))
 	assert publisher.channel.calls == 1 and slept == []
 

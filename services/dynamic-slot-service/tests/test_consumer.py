@@ -28,15 +28,15 @@ class FakePublisher(Publisher):
 
 def message(second):
 	cars = [[0, 0, 100, 250], [300, 0, 400, 250]]
-	return json.dumps({
-		"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
-		"timestamp": f"2026-01-01T00:00:{second:02d}Z",
-		"frame_id": second,
-		"camera_id": "cam",
-		"vehicles": [
-			{"track_id": i, "class": "car", "bbox": box, "confidence": 0.9} for i, box in enumerate(cars)
-		],
-	}).encode()
+	return json.dumps(
+		{
+			"event_id": "b3e1a8af-4ae5-43da-9a0e-fb08e758b818",
+			"timestamp": f"2026-01-01T00:00:{second:02d}Z",
+			"frame_id": second,
+			"camera_id": "cam",
+			"vehicles": [{"track_id": i, "class": "car", "bbox": box, "confidence": 0.9} for i, box in enumerate(cars)],
+		}
+	).encode()
 
 
 def test_detection_events_become_a_schema_valid_free_event():
@@ -99,7 +99,14 @@ def test_a_closed_channel_is_reopened():
 	config.rabbitmq_retry_max, config.rabbitmq_exchange, config.rabbitmq_publish_key = 0, "events", "key"
 	publisher = Reconnecting(config)
 	publisher.connection, publisher.channel = Open(), Closed()
-	publisher.publish({
-		"timestamp": "2026-01-01T00:00:00Z", "camera_id": "c", "slot_id": "s", "location": [0, 0, 1, 1],
-		"status": "free", "vehicle_fit": "car", "stable_since": "2026-01-01T00:00:00Z",
-	})
+	publisher.publish(
+		{
+			"timestamp": "2026-01-01T00:00:00Z",
+			"camera_id": "c",
+			"slot_id": "s",
+			"location": [0, 0, 1, 1],
+			"status": "free",
+			"vehicle_fit": "car",
+			"stable_since": "2026-01-01T00:00:00Z",
+		}
+	)

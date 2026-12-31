@@ -43,8 +43,16 @@ def _heading_change(p0, p1, p2):
 
 class MotionAnalyzer:
 	def __init__(
-		self, min_moving_px_s=30.0, sudden_stop_min_speed_px_s=100.0, drop_ratio=0.7, window_sec=0.5,
-		heading_change_deg=60.0, iou_threshold=0.5, cooldown_sec=10.0, stale_sec=5.0, max_jump_px_s=3000.0,
+		self,
+		min_moving_px_s=30.0,
+		sudden_stop_min_speed_px_s=100.0,
+		drop_ratio=0.7,
+		window_sec=0.5,
+		heading_change_deg=60.0,
+		iou_threshold=0.5,
+		cooldown_sec=10.0,
+		stale_sec=5.0,
+		max_jump_px_s=3000.0,
 	):
 		self.min_moving = min_moving_px_s
 		self.min_braking_speed = sudden_stop_min_speed_px_s  # slowing to a stop from a crawl is parking, not a crash
@@ -120,7 +128,7 @@ class MotionAnalyzer:
 		now, alerts = set(), []
 		ids = sorted(boxes)
 		for i, a in enumerate(ids):
-			for b in ids[i + 1:]:
+			for b in ids[i + 1 :]:
 				if _iou(boxes[a], boxes[b]) > self.iou_threshold:
 					now.add((a, b))
 		previous = self._prev_overlap.get(camera_id, set())
@@ -133,9 +141,11 @@ class MotionAnalyzer:
 				x1, y1, x2, y2 = _intersection(boxes[a], boxes[b])
 				alerts.append(self._alert(camera_id, [a, b], "high", [(x1 + x2) / 2, (y1 + y2) / 2], "overlap", t))
 		carried = {
-			pair for pair in previous
+			pair
+			for pair in previous
 			if not (pair[0] in boxes and pair[1] in boxes)  # one of them was missed this frame: remember they overlapped
-			and self._history.length(camera_id, pair[0]) > 0 and self._history.length(camera_id, pair[1]) > 0
+			and self._history.length(camera_id, pair[0]) > 0
+			and self._history.length(camera_id, pair[1]) > 0
 		}
 		self._prev_overlap[camera_id] = now | carried
 		return alerts
@@ -156,8 +166,12 @@ class MotionAnalyzer:
 
 	def _alert(self, camera_id, track_ids, severity, location, reason, t):
 		return {
-			"camera_id": camera_id, "track_ids": track_ids, "severity": severity,
-			"location": [round(location[0], 1), round(location[1], 1)], "reason": reason, "time": t,
+			"camera_id": camera_id,
+			"track_ids": track_ids,
+			"severity": severity,
+			"location": [round(location[0], 1), round(location[1], 1)],
+			"reason": reason,
+			"time": t,
 		}
 
 	def _allowed(self, camera_id, alert, t):

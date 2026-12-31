@@ -1,0 +1,17 @@
+# Python lint and format for every service (kit-check runs `ruff check` and `ruff format --check`).
+line-length = 140  # the house style has long lines; past this the formatter wraps
+target-version = "py311"
+extend-exclude = [".venv*", "models", "videos", "Docs", "docs"]
+
+[format]
+indent-style = "tab"      # the house style: Python is tab-indented
+quote-style = "preserve"  # no churn over quote marks
+
+[lint]
+# Real errors and likely bugs: syntax and undefined names (E9, F), imports and statements (E4, E7), bugbear (B).
+select = ["E4", "E7", "E9", "F", "B"]
+
+[lint.per-file-ignores]
+# Tests put src/ on sys.path before importing from it.
+"services/*/tests/*" = ["E402"]
+"scripts/*" = ["E402"]

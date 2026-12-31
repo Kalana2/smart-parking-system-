@@ -37,9 +37,7 @@ class Consumer:
 		return Draft202012Validator(schema)
 
 	def connect(self):
-		credentials = pika.PlainCredentials(
-			self.config.rabbitmq_user, self.config.rabbitmq_password
-		)
+		credentials = pika.PlainCredentials(self.config.rabbitmq_user, self.config.rabbitmq_password)
 		parameters = pika.ConnectionParameters(
 			host=self.config.rabbitmq_host,
 			port=self.config.rabbitmq_port,
@@ -56,7 +54,9 @@ class Consumer:
 		)
 		result = self.channel.queue_declare(
 			# OCR is slower than the camera. Keep only the newest frames; older ones are gone from detection.
-			queue="", exclusive=True, arguments={"x-max-length": 4, "x-overflow": "drop-head"}
+			queue="",
+			exclusive=True,
+			arguments={"x-max-length": 4, "x-overflow": "drop-head"},
 		)
 		queue_name = result.method.queue
 		self.channel.queue_bind(
@@ -149,9 +149,7 @@ class Consumer:
 
 			frame = self._fetch_frame(camera_id, frame_id)
 			if frame is None:
-				print(
-					f"[consumer] frame {frame_id} unavailable, skipping"
-				)
+				print(f"[consumer] frame {frame_id} unavailable, skipping")
 				return
 
 			for vehicle in vehicles:

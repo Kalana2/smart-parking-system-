@@ -14,7 +14,10 @@ sys.path.append(str(Path(__file__).resolve().parent))
 
 import main
 
-CAM = {"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]], "map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]]}
+CAM = {
+	"image_points": [[0, 0], [100, 0], [100, 100], [0, 100], [60, 30], [30, 70]],
+	"map_points": [[0, 0], [10, 0], [10, 10], [0, 10], [6, 3], [3, 7]],
+}
 SLOT = {"slot_id": "A1", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]], "label": "bay"}
 
 
@@ -29,10 +32,18 @@ class Publisher:
 @pytest.fixture
 def api(tmp_path, monkeypatch):
 	config = SimpleNamespace(
-		map_path=str(tmp_path / "map.json"), learner_path=str(tmp_path / "learner.json"), state_path=str(tmp_path / "state.json"),
-		camera_urls={"cam": "http://camera:8001"}, camera_timeout_sec=10,
-		park_min_sec=180, vacancy_sec=60, min_visits=3,
-		confirm_frames=1, smooth_frames=1, max_m_per_px=0.25, outbox_path=str(tmp_path / "outbox.json"),
+		map_path=str(tmp_path / "map.json"),
+		learner_path=str(tmp_path / "learner.json"),
+		state_path=str(tmp_path / "state.json"),
+		camera_urls={"cam": "http://camera:8001"},
+		camera_timeout_sec=10,
+		park_min_sec=180,
+		vacancy_sec=60,
+		min_visits=3,
+		confirm_frames=1,
+		smooth_frames=1,
+		max_m_per_px=0.25,
+		outbox_path=str(tmp_path / "outbox.json"),
 	)
 	publisher = Publisher()
 	app = main.create_app(config, publisher, start_consumer=False)

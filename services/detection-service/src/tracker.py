@@ -6,9 +6,7 @@ class Tracker:
 		self.tracker = DeepSort(max_age=30, n_init=2)
 
 	def update(self, detections, frame):
-		formatted = [
-			(det["bbox"], det["confidence"], det["class"]) for det in detections
-		]
+		formatted = [(det["bbox"], det["confidence"], det["class"]) for det in detections]
 		tracks = self.tracker.update_tracks(formatted, frame=frame)
 		results = []
 		for track in tracks:

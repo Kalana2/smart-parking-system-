@@ -129,7 +129,7 @@ test('a registered type outside the allowed list is announced as unknown, not lo
 });
 
 test('the memory of announced vehicles is bounded', () => {
-  let now = 0;
+  const now = 0;
   const cache = new ResultCache({ ttlSec: 60, maxSize: 3, now: () => now });
   for (let i = 0; i < 10; i++) cache.remember(`cam:${i}`, { plate: 'ABC1234', registered: true, type: 'car' });
   assert.equal(cache.size(), 3);

@@ -323,7 +323,10 @@ One branch per service or feature; small conventional commits (\code{feat:}, \co
 before each fix; the owner approves each new service's stack and features before it is written. Before a merge
 (\code{--no-ff} into \code{main}) the claude-kit configuration in \code{.claude/} is applied:
 \begin{itemize}
-  \item \code{kc} (kit-check) runs the checks and must pass;
+  \item \code{kc} (kit-check) runs the checks and must pass: tests, and lint with ruff (Python), ESLint (Node),
+        shellcheck and hadolint; \code{kc --security} adds gitleaks, semgrep, bandit, pip-audit and trivy;
+  \item pre-commit runs the same lint, a secret scan and a schema check on every commit, and refuses a commit message
+        with AI attribution;
   \item agents check the work: \emph{qa-tester} tries to break the finished behaviour and adds missing tests,
         \emph{test-auditor} reviews the quality of those tests, \emph{code-reviewer} and \emph{security-reviewer} look for real
         bugs and exploitable flaws, each proven with a concrete input;
