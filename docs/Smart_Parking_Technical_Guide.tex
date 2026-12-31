@@ -77,7 +77,7 @@ Crash alerts & A tripwire alert for a person to check: overlap, sudden stop, sha
 Vehicle verification & Registered or not, and the vehicle type, for every plate read & verification & \done \\
 Live lot picture & One read-only summary: slots, gaps, counts, alerts & aggregator & \done \\
 Parking history & Sessions, entries, exits and alerts over time & history & \done \\
-Login and one front door & JWT login and routing to the services & api-gateway & \todo \\
+Login and one front door & Login with roles, request limits, and one address for the services behind it & api-gateway & \done \\
 Dashboard & Admin and user web pages & frontend & \todo \\
 \bottomrule
 \end{tabularx}
@@ -108,7 +108,7 @@ detection service that saw it.
   \node[svc] (ver) at (9.2,-0.8) {verification};
   \node[ext] (pg) at (9.2,-2.4) {PostgreSQL};
   \node[svc] (agg) at (12.6,0.8) {aggregator};
-  \node[ext] (gw) at (16.2,0.8) {api-gateway\\(planned)};
+  \node[svc] (gw) at (16.2,0.8) {api-gateway};
   \draw[->] (cam) -- (det);
   \coordinate (fan) at (2.2,0);
   \draw (det.east) -- (fan);
@@ -125,7 +125,7 @@ detection service that saw it.
 \end{tikzpicture}}
 \end{center}
 
-\noindent The slot service also reads \code{plate.detected}, to label vehicles on its map. All solid arrows are messages through one RabbitMQ topic exchange, \code{events}. Dashed arrows are HTTP.
+\noindent The slot service also reads \code{plate.detected}, to label vehicles on its map. All solid arrows are messages through one RabbitMQ topic exchange, \code{events}. Dashed arrows are HTTP; the gateway also calls verification and history, which reads the result events like the aggregator (not drawn).
 
 \subsection{Events: the contract}
 
@@ -186,11 +186,12 @@ OpenCV & detection, slot & Reading camera streams and video, and the homography 
 Shapely & slot & Polygon geometry for slots and vehicle footprints on the map. \\
 EasyOCR & anpr & Reads plate text without a separate plate-trained OCR model; a YOLO plate model can be plugged in for locating plates. \\
 FastAPI & Python services & Health, readiness and small JSON endpoints with little code, alongside the consumer thread. \\
-Node.js 22, Express & verification, aggregator & I/O-bound services (database lookups, in-memory state) where Node's event loop is a good fit; the gateway and dashboard side is JavaScript too. \\
+Node.js 22, Express & verification, aggregator & I/O-bound services (database lookups, in-memory state) where Node's event loop is a good fit. \\
+Rust (axum, hyper, argon2, hmac) & api-gateway & The one door strangers can reach. hyper gives it time limits against slow clients, argon2id makes stolen hashes costly to guess, and tokens are signed with HMAC-SHA256 by a small library instead of a JWT library that brings RSA along. \\
 Rust (tokio, axum, lapin, sqlx) & history & History is the one record that cannot be rebuilt, so mistakes must show at compile time: a missing value, an unhandled error or a forgotten case does not compile. tokio runs the consumer and the API in one small process, axum serves HTTP, lapin speaks to RabbitMQ, and sqlx runs plain SQL and the migrations. \\
 RabbitMQ & everything & Topic routing (one event, many readers), durable queues, acknowledgements and publisher confirms: the reliability rules above come from the broker. \\
 JSON Schema (ajv, jsonschema) & every producer and consumer & One machine-checked contract per event, shared by Python, Node and Rust services. \\
-PostgreSQL & verification, history & The vehicle registry and the parking history need uniqueness, transactions and queries; a relational database gives them. ``One open session per slot'' is a unique index, so no bug can break it. All queries are parameterised. \\
+PostgreSQL & verification, history, api-gateway & The vehicle registry and the parking history need uniqueness, transactions and queries; a relational database gives them. ``One open session per slot'' is a unique index, so no bug can break it. All queries are parameterised. \\
 Docker, Compose & deployment & One image per service, so each deploys independently; Compose starts the whole stack, and a profile adds a second camera. \\
 \code{node:test}, pytest, \code{cargo test} & tests & The standard runners of each language; no extra test framework to learn or update. \\
 \bottomrule
@@ -301,10 +302,28 @@ and in the right order.}
 \textbf{Limits:} a lost \code{occupied} cannot be rebuilt, since a snapshot has no track id. Two cars that swap places in a slot
 without a \code{free} between them are one session. A plate counts from the time it was announced, not read. History is kept forever until a period is decided. One instance only.
 
-\subsection{Planned: api-gateway, dashboard}
-The gateway (port 5000) will add JWT login and be the
-only port open to users; the dashboard will show the aggregator's picture live. Each is planned with the owner before it
-is built.
+\subsection{API gateway (Rust, port 5000)}
+\textbf{Does:} the one door to the platform. Checks who is asking and what they may do, then passes the request to
+verification (\code{/api/vehicles}), the aggregator (\code{/api/parking}) or history (\code{/api/history}).
+\begin{itemize}
+  \item \textbf{Login.} \code{POST /api/auth/login} gives a signed token (JWT, HS256) that lasts \code{TOKEN\_TTL\_SEC}
+        (1 hour). Accounts are made on the command line, so there is no default account.
+  \item \textbf{Roles.} A viewer reads the lot, the history and its plates. Only an admin reaches the vehicle registry, which
+        holds owners.
+  \item \textbf{Only listed routes exist.} A plate is reduced to letters and digits before it goes into a path, and the token
+        and other headers of the client are not passed on.
+  \item \textbf{Limits.} 10 logins a minute per address, 300 requests a minute per account, 64\,KB per body, 10 seconds to send
+        headers, 15 for a whole request, 512 connections, 64 from one address. The per-minute limits, the
+        connections per address and the time a service gets to answer can be set in \code{.env}.
+  \item \textbf{Clear failures.} 502 when a service is down or its answer is unusable, 504 when it is too slow. A stop
+        waits for the answers in progress.
+\end{itemize}
+\why{the services behind it have no login and answer with plates. One place to check is easier to get right than three.}
+\textbf{Limits:} a removed account, changed role or new password counts only when the old token expires. No HTTPS of its own, so its port stays on
+\code{127.0.0.1} until something in front of it adds that. Counters are in memory: one instance only.
+
+\subsection{Planned: dashboard}
+It will show the aggregator's picture live, through the gateway. It is planned with the owner before it is built.
 
 %-------------------------------------------------------------------------------
 \section{Security and privacy}
@@ -312,9 +331,9 @@ is built.
 \begin{itemize}
   \item \textbf{Plates and owners are personal data.} No public endpoint returns them, no log line contains them, and the
         owner never leaves the verification database. The verification and history services do answer with plates, so
-        their ports are on \code{127.0.0.1} only until the gateway adds a login.
-  \item \textbf{No login yet, so nothing is exposed.} Until the gateway exists, Compose publishes service ports on
-        \code{127.0.0.1} only, and the Node and Rust services serve only known Host names (answering 421 otherwise), so a web page
+        their ports are on \code{127.0.0.1} only; others reach them through the gateway, after a login.
+  \item \textbf{Nothing is exposed.} The services behind the gateway have no login, and the gateway has no HTTPS yet, so Compose
+        publishes their ports on \code{127.0.0.1} only, and the Node and Rust services serve only known Host names (answering 421 otherwise), so a web page
         cannot reach them through a DNS name it controls (DNS rebinding).
   \item \textbf{Input is checked at every edge:} schemas on events, size limits on messages (64\,KB) and request bodies,
         parameterised SQL, fixed page sizes.
@@ -344,8 +363,8 @@ is built.
 
 \begin{itemize}
   \item \code{docker-compose.dev.yml} mounts each service's source over \code{/app} for live editing, which is why entry
-        points live in \code{/usr/local/bin} and Node services keep \code{/app/node_modules} as its own volume. The Rust service is compiled into its image
-        instead: rebuild it after a change.
+        points live in \code{/usr/local/bin} and Node services keep \code{/app/node_modules} as its own volume. The Rust services are compiled into their images
+        instead: rebuild them after a change.
   \item \code{infra/docker/postgres/init.sql} runs only on an empty database volume. The history service upgrades its own
         tables on an existing one.
 \end{itemize}

@@ -15,7 +15,8 @@ live state. Services talk only through RabbitMQ events; they deploy independentl
 | verification-service | 3001 | Node, Express, pg | done; vehicle registry, answers plates |
 | aggregator-service | 3002 | Node, Express | done; live picture in memory |
 | history-service | 3003 | Rust, axum, lapin, sqlx | done; sessions and alerts in Postgres, owns its migrations |
-| api-gateway (5000), frontend | | | not built yet |
+| api-gateway | 5000 | Rust, axum, hyper, sqlx, argon2 | login, roles, limits, forwards to 3001-3003; owns `users`, without sqlx migrations |
+| frontend | | | not built yet |
 
 Ask the user to approve each remaining service's stack and features before writing it.
 
@@ -34,7 +35,7 @@ Ask the user to approve each remaining service's stack and features before writi
   tab-indented. The copies of config/publisher across services are deliberate (independent deploys).
 - Node services: Express, `amqplib`, `ajv` against the shared schemas, tests with `node:test`.
 - Rust services follow `services/history-service/`: rules with no I/O in one module, `cargo fmt` and `clippy -D warnings`, tests
-  with a real Postgres and RabbitMQ behind `TEST_DATABASE_URL` / `TEST_AMQP_URL`. A migration that has run is never edited; add one.
+  with a real Postgres and RabbitMQ behind `TEST_DATABASE_URL` / `TEST_AMQP_URL`. Only the history service may use sqlx migrations in this database. A migration that has run is never edited; add one.
 - Docker entrypoints live outside `/app` (`/usr/local/bin`), because `docker-compose.dev.yml` mounts the source
   over `/app`. A Dockerfile heredoc ends at the first line `EOF`: write Dockerfiles with the Write tool.
 - Map coordinates are metres with y growing downwards. A camera's `CAMERA_ID`, its `CAMERA_URLS` key and its

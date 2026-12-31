@@ -63,6 +63,20 @@ repos:
         files: ^services/history-service/.*\.(rs|toml|lock|sql)$
         pass_filenames: false
 
+      - id: cargo-fmt-gateway
+        name: cargo fmt (api-gateway)
+        language: system
+        entry: cargo fmt --manifest-path services/api-gateway/Cargo.toml --check
+        files: ^services/api-gateway/.*\.(rs|toml)$
+        pass_filenames: false
+
+      - id: cargo-clippy-gateway
+        name: cargo clippy (api-gateway)
+        language: system
+        entry: cargo clippy --manifest-path services/api-gateway/Cargo.toml --all-targets --locked --quiet -- -D warnings
+        files: ^services/api-gateway/.*\.(rs|toml|lock)$
+        pass_filenames: false
+
       - id: hadolint
         name: hadolint
         language: system
