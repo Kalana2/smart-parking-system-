@@ -76,7 +76,7 @@ Plate reading (ANPR) & The plate of each vehicle, read from the exact frame it w
 Crash alerts & A tripwire alert for a person to check: overlap, sudden stop, sharp turn & crash-detection & \done \\
 Vehicle verification & Registered or not, and the vehicle type, for every plate read & verification & \done \\
 Live lot picture & One read-only summary: slots, gaps, counts, alerts & aggregator & \done \\
-Parking history & Sessions, entries, exits and alerts over time & history & \todo \\
+Parking history & Sessions, entries, exits and alerts over time & history & \done \\
 Login and one front door & JWT login and routing to the services & api-gateway & \todo \\
 Dashboard & Admin and user web pages & frontend & \todo \\
 \bottomrule
@@ -136,11 +136,11 @@ detection service that saw it.
 \midrule
 \code{vehicle.detected.v1} & detection & slot, dynamic-slot, anpr, crash: one event per frame with every vehicle's box, class, confidence and track id \\
 \code{plate.detected.v1} & anpr & verification, slot: the plate text of one tracked vehicle \\
-\code{vehicle.verified.v1} & verification & aggregator: registered or not, and the vehicle type; never the owner \\
-\code{slot.updated.v1} & slot & aggregator: a marked slot changed to free or occupied \\
-\code{slot.snapshot.v1} & slot & aggregator: every slot and its status, at start and every minute \\
+\code{vehicle.verified.v1} & verification & aggregator, history: registered or not, and the vehicle type; never the owner \\
+\code{slot.updated.v1} & slot & aggregator, history: a marked slot changed to free or occupied \\
+\code{slot.snapshot.v1} & slot & aggregator, history: every slot and its status, at start and every minute \\
 \code{dynamic.slot.detected.v1} & dynamic-slot & aggregator: a gap became free or was taken \\
-\code{crash.detected.v1} & crash-detection & aggregator: the vehicles, place, severity and rule of a possible crash \\
+\code{crash.detected.v1} & crash-detection & aggregator, history: the vehicles, place, severity and rule of a possible crash \\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -187,11 +187,12 @@ Shapely & slot & Polygon geometry for slots and vehicle footprints on the map. \
 EasyOCR & anpr & Reads plate text without a separate plate-trained OCR model; a YOLO plate model can be plugged in for locating plates. \\
 FastAPI & Python services & Health, readiness and small JSON endpoints with little code, alongside the consumer thread. \\
 Node.js 22, Express & verification, aggregator & I/O-bound services (database lookups, in-memory state) where Node's event loop is a good fit; the gateway and dashboard side is JavaScript too. \\
+Rust (tokio, axum, lapin, sqlx) & history & History is the one record that cannot be rebuilt, so mistakes must show at compile time: a missing value, an unhandled error or a forgotten case does not compile. tokio runs the consumer and the API in one small process, axum serves HTTP, lapin speaks to RabbitMQ, and sqlx runs plain SQL and the migrations. \\
 RabbitMQ & everything & Topic routing (one event, many readers), durable queues, acknowledgements and publisher confirms: the reliability rules above come from the broker. \\
-JSON Schema (ajv, jsonschema) & every producer and consumer & One machine-checked contract per event, shared by Python and Node services. \\
-PostgreSQL & verification (history next) & The vehicle registry needs uniqueness, constraints and queries; a relational database gives them. All queries are parameterised. \\
+JSON Schema (ajv, jsonschema) & every producer and consumer & One machine-checked contract per event, shared by Python, Node and Rust services. \\
+PostgreSQL & verification, history & The vehicle registry and the parking history need uniqueness, transactions and queries; a relational database gives them. ``One open session per slot'' is a unique index, so no bug can break it. All queries are parameterised. \\
 Docker, Compose & deployment & One image per service, so each deploys independently; Compose starts the whole stack, and a profile adds a second camera. \\
-\code{node:test}, pytest & tests & The standard runners of each language; no extra test framework to learn or update. \\
+\code{node:test}, pytest, \code{cargo test} & tests & The standard runners of each language; no extra test framework to learn or update. \\
 \bottomrule
 \end{longtable}
 
@@ -272,8 +273,30 @@ never hear of a slot that stays as it is. The periodic \code{slot.snapshot.v1} l
 own last change, so it fills in the picture without ever outranking a real change sent after it, and it removes slots
 taken off the map. \textbf{Limit:} after a start, up to a minute passes before the first snapshot. One instance only.
 
-\subsection{Planned: history, api-gateway, dashboard}
-History (port 3003) will store sessions and alerts in PostgreSQL; the gateway (port 5000) will add JWT login and be the
+\subsection{History service (Rust, port 3003)}
+\textbf{Does:} turns events into lasting history in PostgreSQL: one \emph{session} per stay in a slot, with entry, exit and the
+plate if one was read, and one \emph{alert} per crash or unregistered parked car. Serves it read-only: \code{/sessions},
+\code{/sessions/active}, \code{/vehicles/PLATE/sessions} and \code{/alerts}, in pages of at most 100 and over at most
+31 days.
+\begin{itemize}
+  \item \textbf{Entry and exit} come from \code{slot.updated}. When a slot moves to another camera, or its car gets a new track
+        id, no \code{free} is sent; the session stays open with its entry time and takes the new camera and track.
+  \item \textbf{A lost \code{free}} is repaired by the next \code{slot.snapshot}: a session is closed when the snapshot lists its
+        slot as free since a later time, or no longer lists the slot.
+  \item \textbf{Plates} come from \code{vehicle.verified}, before or after the car reaches its slot. A reading counts only within
+        \code{PLATE_WINDOW_SEC} (10 minutes) of the vehicle being announced in the slot, because track ids are used again, and
+        is deleted after that. No plate read means registered is \emph{unknown}, not \emph{no}.
+  \item \textbf{Order is kept.} Messages are handled one at a time, each in one transaction, and acknowledged after the commit.
+        While the database is down the same message is tried again in place, so a later event cannot overtake it.
+  \item \textbf{Its tables are its own.} It creates and upgrades them at start with numbered migrations.
+\end{itemize}
+\why{the aggregator forgets: it knows only the present. Billing, disputes and statistics need what happened, stored safely
+and in the right order.}
+\textbf{Limits:} a lost \code{occupied} cannot be rebuilt, since a snapshot has no track id. Two cars that swap places in a slot
+without a \code{free} between them are one session. History is kept forever until a period is decided. One instance only.
+
+\subsection{Planned: api-gateway, dashboard}
+The gateway (port 5000) will add JWT login and be the
 only port open to users; the dashboard will show the aggregator's picture live. Each is planned with the owner before it
 is built.
 
@@ -282,9 +305,10 @@ is built.
 
 \begin{itemize}
   \item \textbf{Plates and owners are personal data.} No public endpoint returns them, no log line contains them, and the
-        owner never leaves the verification database.
+        owner never leaves the verification database. The verification and history services do answer with plates, so
+        their ports are on \code{127.0.0.1} only until the gateway adds a login.
   \item \textbf{No login yet, so nothing is exposed.} Until the gateway exists, Compose publishes service ports on
-        \code{127.0.0.1} only, and the Node services serve only known Host names (answering 421 otherwise), so a web page
+        \code{127.0.0.1} only, and the Node and Rust services serve only known Host names (answering 421 otherwise), so a web page
         cannot reach them through a DNS name it controls (DNS rebinding).
   \item \textbf{Input is checked at every edge:} schemas on events, size limits on messages (64\,KB) and request bodies,
         parameterised SQL, fixed page sizes.
@@ -306,7 +330,7 @@ is built.
 \code{make up} / \code{make down} & Start or stop the stack \\
 \code{docker compose --profile second-camera up} & Add a second camera's detection service \\
 \code{make seed} & Load sample data \\
-\code{make test-py}, \code{make test-node} & Run each service's tests on its own (Python services share module names) \\
+\code{make test-py}, \code{make test-node}, \code{make test-rust} & Run each service's tests on its own (Python services share module names) \\
 \code{kc --all} & The claude-kit gate: format, lint, types, tests and a secret and unsafe-code scan for every service \\
 \bottomrule
 \end{tabularx}
@@ -314,8 +338,10 @@ is built.
 
 \begin{itemize}
   \item \code{docker-compose.dev.yml} mounts each service's source over \code{/app} for live editing, which is why entry
-        points live in \code{/usr/local/bin} and Node services keep \code{/app/node_modules} as its own volume.
-  \item \code{infra/docker/postgres/init.sql} runs only on an empty database volume.
+        points live in \code{/usr/local/bin} and Node services keep \code{/app/node_modules} as its own volume. The Rust service is compiled into its image
+        instead: rebuild it after a change.
+  \item \code{infra/docker/postgres/init.sql} runs only on an empty database volume. The history service upgrades its own
+        tables on an existing one.
 \end{itemize}
 
 \subsection{How changes are made}
@@ -323,7 +349,7 @@ One branch per service or feature; small conventional commits (\code{feat:}, \co
 before each fix; the owner approves each new service's stack and features before it is written. Before a merge
 (\code{--no-ff} into \code{main}) the claude-kit configuration in \code{.claude/} is applied:
 \begin{itemize}
-  \item \code{kc} (kit-check) runs the checks and must pass: tests, and lint with ruff (Python), ESLint (Node),
+  \item \code{kc} (kit-check) runs the checks and must pass: tests, and lint with ruff (Python), ESLint (Node), clippy (Rust),
         shellcheck and hadolint; \code{kc --security} adds gitleaks, semgrep, bandit, pip-audit and trivy;
   \item pre-commit runs the same lint, a secret scan and a schema check on every commit, and refuses a commit message
         with AI attribution;

@@ -11,7 +11,11 @@ live state. Services talk only through RabbitMQ events; they deploy independentl
 | slot-service | 8002 | Python, FastAPI, OpenCV, Shapely | lot map in metres, multi-camera, `/map` page |
 | anpr-service | 8003 | Python, FastAPI, EasyOCR | done; fetches the exact frame per camera (`CAMERA_URLS`) |
 | dynamic-slot-service | 8004 | Python, FastAPI | free gaps between parked cars |
-| crash-detection, verification (3001), history (3003), aggregator (3002), api-gateway (5000) | | Python / Node (Express) | not built yet unless the README says otherwise |
+| crash-detection-service | 8005 | Python, FastAPI | done; tripwire alerts |
+| verification-service | 3001 | Node, Express, pg | done; vehicle registry, answers plates |
+| aggregator-service | 3002 | Node, Express | done; live picture in memory |
+| history-service | 3003 | Rust, axum, lapin, sqlx | done; sessions and alerts in Postgres, owns its migrations |
+| api-gateway (5000), frontend | | | not built yet |
 
 Ask the user to approve each remaining service's stack and features before writing it.
 
@@ -29,6 +33,8 @@ Ask the user to approve each remaining service's stack and features before writi
   `publisher.py`, `consumer.py` (reconnect loop, idempotent `close()`), `main.py` (`/healthz`, `/readyz`). Python is
   tab-indented. The copies of config/publisher across services are deliberate (independent deploys).
 - Node services: Express, `amqplib`, `ajv` against the shared schemas, tests with `node:test`.
+- Rust services follow `services/history-service/`: rules with no I/O in one module, `cargo fmt` and `clippy -D warnings`, tests
+  with a real Postgres and RabbitMQ behind `TEST_DATABASE_URL` / `TEST_AMQP_URL`. A migration that has run is never edited; add one.
 - Docker entrypoints live outside `/app` (`/usr/local/bin`), because `docker-compose.dev.yml` mounts the source
   over `/app`. A Dockerfile heredoc ends at the first line `EOF`: write Dockerfiles with the Write tool.
 - Map coordinates are metres with y growing downwards. A camera's `CAMERA_ID`, its `CAMERA_URLS` key and its
@@ -37,7 +43,7 @@ Ask the user to approve each remaining service's stack and features before writi
 ## Commands
 
 - Tests: run each Python service on its own, `.venv/bin/python -m pytest services/<service>/tests -q` (services share
-  module names such as `config`, so one combined run collides). `make test-py` does that; `make test-node` for Node.
+  module names such as `config`, so one combined run collides). `make test-py` does that; `make test-node` for Node, `make test-rust` for Rust.
 - Stack: `make up` / `make down`; second camera: `docker compose --profile second-camera up`; seed: `make seed`.
 - Checks: `kc` = `python3 ~/claude-kit/plugins/core/bin/kit-check` (`kc --all`, `kc --security`, `kc --quality`).
 - Lint: ruff (`ruff.toml`; tabs, 140 columns) for Python, ESLint (`npm run lint`) per Node service, shellcheck, hadolint
