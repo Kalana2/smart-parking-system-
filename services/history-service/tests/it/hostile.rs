@@ -51,12 +51,13 @@ fn send_unreadable(exchange: &str, key: &str, body: &[u8]) {
     }
 }
 
+// AC28
 #[tokio::test(flavor = "multi_thread")]
 async fn ac28_a_message_the_client_library_cannot_read_does_not_block_the_queue() {
     with_rig(&[], "", |mut rig| async move {
         send_unreadable(&rig.broker.exchange, "slot.updated.v1", occ(0, "BAD", "c1", 1).as_bytes());
         rig.slot(occ(1, "GOOD", "c1", 1)).await;
-        rig.slot(fre(2, "GOOD", "c1", 1)).await;
+        rig.slot(leave(2, "GOOD", "c1", 1)).await;
         rig.sync_within(Duration::from_secs(50)).await;
         assert_eq!(stays(&rig.sessions()), [stay("GOOD", "c1", 1, 1, Some(2))]);
         let dead = format!("{}.dead", rig.broker.queue);
@@ -92,6 +93,7 @@ async fn ac17_ac22_a_time_the_api_cannot_write_is_refused() {
     .await;
 }
 
+// AC29
 #[tokio::test(flavor = "multi_thread")]
 async fn ac29_a_flood_of_sessions_does_not_stall_what_comes_after() {
     // One vehicle in 60,000 slots at once: what a forger can send within a minute.

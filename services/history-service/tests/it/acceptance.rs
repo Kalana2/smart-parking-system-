@@ -145,7 +145,7 @@ pub fn occ(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
     body(seconds, fields)
 }
 
-pub fn fre(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
+pub fn leave(seconds: i64, slot: &str, camera: &str, track: i64) -> String {
     body(seconds, json!({ "camera_id": camera, "slot_id": slot, "status": "free", "track_id": track, "iou_score": 0 }))
 }
 
@@ -179,15 +179,15 @@ async fn ac1_to_ac7_and_ac14_the_life_of_a_session() {
         rig.slot(handover.clone()).await;
         rig.slot(occ(30, "A1", "cam-2", 9)).await;
         // AC4: a free from before the entry.
-        rig.slot(fre(9, "A1", "cam-2", 9)).await;
+        rig.slot(leave(9, "A1", "cam-2", 9)).await;
         rig.sync().await;
         assert_eq!(stays(&rig.sessions()), [stay("A1", "cam-2", 9, 10, None)]);
 
         // AC3: free closes the slot's open session, whichever camera and track it names. AC7: nothing open, nothing changes.
-        let free = fre(40, "A1", "cam-1", 1);
+        let free = leave(40, "A1", "cam-1", 1);
         rig.slot(free.clone()).await;
-        rig.slot(fre(50, "A1", "cam-2", 9)).await;
-        rig.slot(fre(50, "Z9", "cam-2", 9)).await;
+        rig.slot(leave(50, "A1", "cam-2", 9)).await;
+        rig.slot(leave(50, "Z9", "cam-2", 9)).await;
         rig.sync().await;
         let closed = [stay("A1", "cam-2", 9, 10, Some(40))];
         assert_eq!(stays(&rig.sessions()), closed);
@@ -321,7 +321,7 @@ async fn ac11_ac12_ac13_which_plate_a_session_gets() {
 
         // AC12: a session that is closed is not touched.
         rig.slot(occ(9000, "P8", "c7", 1)).await;
-        rig.slot(fre(9010, "P8", "c7", 1)).await;
+        rig.slot(leave(9010, "P8", "c7", 1)).await;
         rig.plate(ver(9020, "c7", 1, "TOOLATE1", false)).await;
         rig.sync().await;
         assert_eq!(rig.plate_of("P8"), Value::Null);
@@ -458,13 +458,13 @@ async fn ac17_bad_messages_are_dropped_and_the_edges_are_not() {
             (snapshot_key, b"{\"slots\":".to_vec()),
             (crash_key, vec![0xff, 0xfe, 0x00]),
             (plate_key, b"[]".to_vec()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "status", json!("gone")).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "extra", json!(1)).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "event_id", json!("not-a-uuid")).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "timestamp", json!("2026-13-01T08:00:00Z")).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "timestamp", json!("yesterday")).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "timestamp", json!("2026-06-01T09:00:00")).into()),
-            (slot_key, edit(fre(10, "keep", "c1", 1), "timestamp", json!(ahead(6))).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "status", json!("gone")).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "extra", json!(1)).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "event_id", json!("not-a-uuid")).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "timestamp", json!("2026-13-01T08:00:00Z")).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "timestamp", json!("yesterday")).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "timestamp", json!("2026-06-01T09:00:00")).into()),
+            (slot_key, edit(leave(10, "keep", "c1", 1), "timestamp", json!(ahead(6))).into()),
             (slot_key, occ(1, &fifty_one, "c1", 1).into()),
             (slot_key, occ(1, "S-cam", &fifty_one, 1).into()),
             (slot_key, occ(1, "S-track", "c1", 2_147_483_648).into()),
@@ -547,9 +547,9 @@ async fn ac18_ac20_a_database_outage_loses_and_reorders_nothing() {
 
         allow_connections(&rig.db, false).await;
         // Out of order, these would leave other rows: the second car would be taken for a handover of the first.
-        rig.slot(fre(10, "D1", "c1", 1)).await;
+        rig.slot(leave(10, "D1", "c1", 1)).await;
         rig.slot(occ(20, "D1", "c1", 2)).await;
-        rig.slot(fre(30, "D1", "c1", 2)).await;
+        rig.slot(leave(30, "D1", "c1", 2)).await;
         rig.slot(occ(40, "D1", "c1", 3)).await;
         wait_until("it is not ready", || rig.service.get("/readyz").0 == 503);
         assert_eq!(rig.service.get("/healthz").0, 200);
@@ -580,7 +580,7 @@ async fn ac18_a_service_killed_during_an_outage_loses_nothing() {
         rig.sync().await;
 
         allow_connections(&rig.db, false).await;
-        rig.slot(fre(10, "K1", "c1", 1)).await;
+        rig.slot(leave(10, "K1", "c1", 1)).await;
         rig.slot(occ(20, "K1", "c1", 2)).await;
         let passive = QueueDeclareOptions { passive: true, ..QueueDeclareOptions::default() };
         let started = Instant::now();

@@ -266,6 +266,7 @@ async fn init_sql_and_the_migration_make_the_same_tables() {
     .await;
 }
 
+// AC30
 #[tokio::test]
 async fn ac30_a_migration_that_cannot_get_its_lock_gives_up_and_can_be_tried_again() {
     with_db(|db| async move {
@@ -282,6 +283,7 @@ async fn ac30_a_migration_that_cannot_get_its_lock_gives_up_and_can_be_tried_aga
     .await;
 }
 
+// AC31
 #[tokio::test]
 async fn ac31_a_snapshot_also_deletes_plates_that_are_too_old_to_use() {
     with_db(|db| async move {
